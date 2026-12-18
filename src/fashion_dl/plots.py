@@ -253,7 +253,7 @@ def learning_curves(long: dict, lab_epochs: int, path: Path) -> Path:
     for key, run in long.items():
         va = run["history"]["val_accuracy"]
         epochs = np.arange(1, len(va) + 1)
-        ax.plot(epochs, va, color=_color(key), lw=2)
+        ax.plot(epochs, va, color=_color(key), lw=2, ls="--" if key == "cnn_noaug" else "-")
         ax.text(epochs[-1] + 0.4, va[-1], f"{run['label']}  {va[-1]:.3f}", va="center",
                 fontsize=8, color=TEXT)  # fmt: skip
     ax.axvline(lab_epochs, color=NEUTRAL, ls="--", lw=1)
@@ -282,4 +282,25 @@ def misclassified(x: np.ndarray, items: list[dict], path: Path) -> Path:
     fig.suptitle("Most confident mistakes of the tuned CNN (true → predicted, confidence)",
                  x=0.01, ha="left", fontsize=11, fontweight="bold")  # fmt: skip
     fig.subplots_adjust(left=0.01, right=0.99, top=0.84, hspace=0.45)
+    return _save(fig, path)
+
+
+def clip_accuracy(clip_results: dict, path: Path) -> Path:
+    """Zero-shot accuracy for each CLIP prompt/polarity variant (dot plot, one hue)."""
+    vs = clip_results["variants"]
+    keys = sorted(vs, key=lambda k: vs[k]["accuracy"])
+    fig, ax = plt.subplots(figsize=(7.5, 0.6 * len(keys) + 1.3))
+    for row, k in enumerate(keys):
+        acc = vs[k]["accuracy"]
+        ax.plot([0, acc], [row, row], color=GRID, lw=2, zorder=1)
+        ax.scatter([acc], [row], s=60, color=NEUTRAL if k == "lab" else BLUE,
+                   edgecolor=SURFACE, linewidth=1.5, zorder=3)  # fmt: skip
+        ax.text(acc + 0.01, row, f"{acc:.1%}", va="center", fontsize=8, color=TEXT)
+    ax.axvline(0.1, color=NEUTRAL, ls="--", lw=1)
+    ax.text(0.1, len(keys) - 0.45, " chance", fontsize=8, color=MUTED)
+    ax.set_xlim(0, 1)
+    ax.set_yticks(range(len(keys)), [vs[k]["label"] for k in keys])
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel(f"zero-shot test accuracy ({clip_results['n_test']:,} images, no training)")
+    ax.set_title("CLIP zero-shot: prompt wording and image polarity")
     return _save(fig, path)

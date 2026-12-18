@@ -3,6 +3,7 @@
 ingest  -> data/raw/fashion_mnist.npz
 eda     -> reports/eda.json, reports/figures/eda/*.png
 train   -> reports/results.json, reports/figures/*.png (fits cached in models/cache)
+clip    -> reports/clip.json (optional, needs the [clip] extra)
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import time
 from collections.abc import Callable
 
 from ..config import PipelineConfig
-from . import eda, ingest, train
+from . import clip, eda, ingest, train
 
 log = logging.getLogger("fashion_dl")
 
@@ -22,13 +23,17 @@ STAGES: dict[str, Callable[..., object]] = {
     "train": train.run,
 }
 
+#: stages that only run when named explicitly (optional dependencies)
+EXTRA_STAGES: dict[str, Callable[..., object]] = {"clip": clip.run}
+
 
 def run(cfg: PipelineConfig, stages: list[str] | None = None, quick: bool = False) -> None:
     for name in stages or list(STAGES):
         log.info("── stage: %s", name)
         start = time.perf_counter()
-        if name == "train":
-            STAGES[name](cfg, quick=quick)
+        fn = STAGES.get(name) or EXTRA_STAGES[name]
+        if name in ("train", "clip"):
+            fn(cfg, quick=quick)
         else:
-            STAGES[name](cfg)
+            fn(cfg)
         log.info("   done in %.1fs", time.perf_counter() - start)
