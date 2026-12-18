@@ -1,0 +1,85 @@
+{
+  "n_train": 60000,
+  "n_test": 10000,
+  "image_shape": [
+    28,
+    28
+  ],
+  "train_counts": {
+    "T-shirt/top": 6000,
+    "Trouser": 6000,
+    "Pullover": 6000,
+    "Dress": 6000,
+    "Coat": 6000,
+    "Sandal": 6000,
+    "Shirt": 6000,
+    "Sneaker": 6000,
+    "Bag": 6000,
+    "Ankle boot": 6000
+  },
+  "test_counts": {
+    "T-shirt/top": 1000,
+    "Trouser": 1000,
+    "Pullover": 1000,
+    "Dress": 1000,
+    "Coat": 1000,
+    "Sandal": 1000,
+    "Shirt": 1000,
+    "Sneaker": 1000,
+    "Bag": 1000,
+    "Ankle boot": 1000
+  },
+  "majority_baseline_accuracy": 0.1,
+  "pixel_mean": 72.94035223214286,
+  "pixel_std": 90.02118235130526,
+  "share_zero_pixels": 0.5020514030612245,
+  "most_similar_class_means": [
+    {
+      "a": "Coat",
+      "b": "Shirt",
+      "cosine": 0.9873675369049928
+    },
+    {
+      "a": "Pullover",
+      "b": "Coat",
+      "cosine": 0.984068994952652
+    },
+    {
+      "a": "Pullover",
+      "b": "Shirt",
+      "cosine": 0.9831535658156062
+    },
+    {
+      "a": "T-shirt/top",
+      "b": "Shirt",
+      "cosine": 0.9488640945566629
+    },
+    {
+      "a": "Sandal",
+      "b": "Ankle boot",
+      "cosine": 0.9269153860982207
+    },
+    {
+      "a": "Trouser",
+      "b": "Dress",
+      "cosine": 0.9247941420867971
+    }
+  ],
+  "least_similar_class_means": [
+    {
+      "a": "Dress",
+      "b": "Sneaker",
+      "cosine": 0.5171019918463136
+    },
+    {
+      "a": "Trouser",
+      "b": "Sandal",
+      "cosine": 0.47056917524935843
+    },
+    {
+      "a": "Trouser",
+      "b": "Sneaker",
+      "cosine": 0.440382468708229
+    }
+  ]
+}

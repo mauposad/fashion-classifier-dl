@@ -49,7 +49,12 @@ def project(tmp_path, tiny_split):
 def test_train_stage_end_to_end(project, monkeypatch):
     root, cfg_path = project
     monkeypatch.setattr("fashion_dl.cli.load_config", lambda p: load_config(p, root=root))
-    cli.main(["ingest", "train", "-c", str(cfg_path), "--quick"])
+    cli.main(["ingest", "eda", "train", "-c", str(cfg_path), "--quick"])
+
+    eda = json.loads((root / "reports" / "eda.json").read_text())
+    assert set(eda["train_counts"].values()) == {6}
+    assert eda["majority_baseline_accuracy"] == pytest.approx(0.1)
+    assert (root / "reports" / "figures" / "eda" / "samples.png").stat().st_size > 0
 
     r = json.loads((root / "reports" / "results.json").read_text())
     assert r["meta"]["quick"] is True and r["meta"]["n_train"] == 40

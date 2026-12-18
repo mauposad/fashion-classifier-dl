@@ -1,4 +1,4 @@
-.PHONY: install pipeline ingest train quick test lint format clean
+.PHONY: install pipeline ingest eda train quick test lint format clean
 
 install:          ## create .venv and install the package with dev extras
 	uv venv --python 3.12
@@ -7,7 +7,7 @@ install:          ## create .venv and install the package with dev extras
 pipeline:         ## run every stage (CPU: a few hours; fits are cached and resumable)
 	uv run --no-sync fashion-dl all
 
-ingest train:
+ingest eda train:
 	uv run --no-sync fashion-dl $@
 
 quick:            ## 1-epoch smoke run of the whole pipeline on a small subsample
