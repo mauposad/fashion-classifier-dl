@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project: generated data, trained models and notebooks
+data/
+models/
+*.keras
+*.h5
+*.ipynb
+.ipynb_checkpoints/

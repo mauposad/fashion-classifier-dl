@@ -1,0 +1,20 @@
+.PHONY: install test lint format clean
+
+install:          ## create .venv and install the package with dev extras
+	uv venv --python 3.12
+	uv pip install -e ".[dev]"
+
+test:             ## run the test suite
+	uv run --no-sync pytest -q
+
+lint:             ## ruff lint + format check
+	uv run --no-sync ruff check src tests
+	uv run --no-sync ruff format --check src tests
+
+format:           ## auto-format and fix lint issues
+	uv run --no-sync ruff format src tests
+	uv run --no-sync ruff check --fix src tests
+
+clean:            ## remove generated data, models and caches (keeps committed reports and docs)
+	rm -rf data models .pytest_cache .ruff_cache
+	find src tests -type d -name __pycache__ -prune -exec rm -rf {} +
