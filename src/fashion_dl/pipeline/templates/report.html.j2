@@ -331,6 +331,32 @@
 </div>
 {% endif %}
 
+{% if rep_rows %}
+<h2>Does it hold on other hardware?</h2>
+<p>
+  The whole study was rerun independently on {{ reps | length }} other setup{{ 's' if reps | length > 1 else '' }}
+  (via <code>notebooks/train_on_colab.ipynb</code>). GPU kernels are not bit-for-bit deterministic and library versions
+  differ, so individual numbers move by a few points, most for the unstable Model A. The findings above are the ones
+  that hold in every run.
+</p>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Metric</th><th>Notebook</th><th>This run<br><span class="muted">{{ r.meta.hardware }}</span></th>
+      {% for name in reps %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in rep_rows %}
+      <tr><td>{{ row.metric }}</td>
+        <td>{{ (row.notebook | sci if row.sci else (row.notebook | pp if row.signed else row.notebook | f3)) if row.notebook is not none else '—' }}</td>
+        {% for name, v in row.runs.items() %}
+        <td>{{ (v | sci if row.sci else (v | pp if row.signed else v | f3)) if v is not none else '—' }}</td>
+        {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 <div class="callout">
   <strong>Caveats.</strong> All models are trained on CPU with TensorFlow's global seed fixed, so reruns on the same
   machine match, but other hardware or library versions can shift accuracies by a few tenths of a point (compare the

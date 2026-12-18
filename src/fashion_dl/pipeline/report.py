@@ -57,9 +57,49 @@ def derive(r: dict, eda: dict, clip: dict | None) -> dict:
     return d
 
 
-def build_context(r: dict, eda: dict, clip: dict | None) -> dict:
+def replication_rows(r: dict, reps: dict[str, dict]) -> list[dict]:
+    """Headline metrics side by side: the notebook, this run, and each replication run."""
+    runs = {"This run": r, **reps}
+
+    def pick(fn):
+        out = {}
+        for name, x in runs.items():
+            try:
+                out[name] = fn(x)
+            except (KeyError, TypeError):
+                out[name] = None
+        return out
+
+    nb = r["notebook"]
+    return [
+        {"metric": "Model A, CV accuracy", "notebook": sum(nb["cv"]["dense"]["accuracy"]) / 3,
+         "runs": pick(lambda x: x["cv"]["dense"]["accuracy"]["mean"])},
+        {"metric": "Model B, CV accuracy", "notebook": sum(nb["cv"]["cnn"]["accuracy"]) / 3,
+         "runs": pick(lambda x: x["cv"]["cnn"]["accuracy"]["mean"])},
+        {"metric": "MLP 256-128, CV accuracy (ext.)", "notebook": None,
+         "runs": pick(lambda x: x["cv"]["mlp"]["accuracy"]["mean"])},
+        {"metric": "CNN without augmentation, CV accuracy (ext.)", "notebook": None,
+         "runs": pick(lambda x: x["cv"]["cnn_noaug"]["accuracy"]["mean"])},
+        {"metric": "L2 chosen by the search", "notebook": nb["l2_search"][0]["l2"], "sci": True,
+         "runs": pick(lambda x: x["l2_search"]["best_l2"])},
+        {"metric": "Tuned − default CNN, test accuracy", "notebook":
+         nb["test"]["cnn_tuned"]["accuracy"] - nb["test"]["cnn"]["accuracy"], "signed": True,
+         "runs": pick(lambda x: x["test"]["cnn_tuned"]["accuracy"] - x["test"]["cnn"]["accuracy"])},
+        {"metric": "Model A, test accuracy", "notebook": nb["test"]["dense"]["accuracy"],
+         "runs": pick(lambda x: x["test"]["dense"]["accuracy"])},
+        {"metric": "Tuned CNN, test accuracy", "notebook": nb["test"]["cnn_tuned"]["accuracy"],
+         "runs": pick(lambda x: x["test"]["cnn_tuned"]["accuracy"])},
+    ]  # fmt: skip
+
+
+def build_context(
+    r: dict, eda: dict, clip: dict | None, reps: dict[str, dict] | None = None
+) -> dict:
+    reps = reps or {}
     payload = {"results": r, "eda": eda, "clip": clip}
     return {
+        "reps": reps,
+        "rep_rows": replication_rows(r, reps) if reps else [],
         "r": r,
         "eda": eda,
         "clip": clip,
@@ -96,10 +136,15 @@ def run(cfg: PipelineConfig) -> Path:
         if not p.exists():
             raise FileNotFoundError(f"{p} not found – run the 'eda' and 'train' stages first.")
     clip_json = cfg.paths.reports_dir / "clip.json"
+    reps = {}
+    for p in sorted((cfg.paths.reports_dir / "replications").glob("*.json")):
+        rep = json.loads(p.read_text())
+        reps[f"{rep['meta']['hardware']} · TF {rep['meta']['tensorflow']}"] = rep
     context = build_context(
         json.loads(cfg.paths.results_json.read_text()),
         json.loads(cfg.paths.eda_json.read_text()),
         json.loads(clip_json.read_text()) if clip_json.exists() else None,
+        reps,
     )
     site = cfg.paths.site_dir
     (site / "assets").mkdir(parents=True, exist_ok=True)

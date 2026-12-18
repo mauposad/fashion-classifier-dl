@@ -35,7 +35,7 @@ cv_models     = ["mlp", "cnn_noaug"] # extra models scored on the same CV folds
 test_models   = ["mlp"]              # extra models trained on all 60k and scored on test
 seed_repeats  = 3                    # retrain final CNNs with this many seeds
 long_epochs   = 30                   # learning curves on a 50k/10k split
-long_models   = ["dense", "mlp", "cnn_tuned"]
+long_models   = ["dense", "mlp", "cnn_tuned", "cnn_noaug"]
 long_val_size = 10000
 
 # ---- --quick smoke run (CI): tiny subsample, 1 epoch ------------------------
