@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fashion-MNIST · dense vs. CNN case study</title>
+<meta name="description" content="A tiny dense network vs. a regularized CNN on Fashion-MNIST: cross-validation, an L2 search, and what actually explains the gap. A reproducible case study.">
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f7f7f5;
+    --surface-1: #ffffff;
+    --border: #e3e3df;
+    --grid: #ececec;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent: #257de0;
+    --series-cnn: #257de0;
+    --series-dense: #f47230;
+    --series-mlp: #00b894;
+    --series-muted: #9c9c9c;
+    --ref-line: #191919;
+    --code-bg: #f0f0ec;
+    --seq-0: #ffffff; --seq-1: #cfe2f8; --seq-2: #257de0; --seq-3: #0b3d78;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-0: #121212; --surface-1: #191919; --border: #2e2e2e; --grid: #2a2a2a;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+      --series-cnn: #338ced; --series-dense: #e76624; --series-mlp: #00a888; --series-muted: #6b6b6b;
+      --ref-line: #efefef; --code-bg: #232323;
+      --seq-0: #191919; --seq-1: #1d3a5c; --seq-2: #338ced; --seq-3: #cfe2f8;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #121212; --surface-1: #191919; --border: #2e2e2e; --grid: #2a2a2a;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+    --series-cnn: #338ced; --series-dense: #e76624; --series-mlp: #00a888; --series-muted: #6b6b6b;
+    --ref-line: #efefef; --code-bg: #232323;
+    --seq-0: #191919; --seq-1: #1d3a5c; --seq-2: #338ced; --seq-3: #cfe2f8;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface-0); color: var(--text-primary);
+    font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 48px 24px 80px; }
+  a { color: var(--accent); }
+  header .eyebrow { text-transform: uppercase; letter-spacing: .08em; font-size: 12px; color: var(--text-secondary); font-weight: 600; }
+  h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; margin: 8px 0 12px; }
+  h2 { font-size: 24px; margin: 56px 0 8px; }
+  h3 { font-size: 17px; margin: 24px 0 6px; }
+  .lede { font-size: 18px; color: var(--text-secondary); max-width: 740px; margin: 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; font-size: 14px; color: var(--text-secondary); }
+  .toolbar { position: fixed; top: 12px; right: 12px; z-index: 5; }
+  .toolbar button { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  p { max-width: 760px; }
+  .muted { color: var(--text-secondary); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 32px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .tile .value { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tile .label { font-size: 14px; color: var(--text-secondary); margin-top: 6px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-top: 16px; }
+  .card .title { font-weight: 600; font-size: 15px; }
+  .card .subtitle { font-size: 13px; color: var(--text-secondary); margin-bottom: 4px; }
+  .card img { width: 100%; height: auto; display: block; border-radius: 6px; }
+  .chart { width: 100%; height: 340px; }
+  .chart.tall { height: 460px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+  .controls button { border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary);
+    border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .controls button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  tr.group td { text-align: left; font-weight: 600; color: var(--text-secondary); padding-top: 16px; }
+  .table-wrap { overflow-x: auto; }
+
+  .findings { counter-reset: f; list-style: none; padding: 0; max-width: 780px; }
+  .findings li { counter-increment: f; position: relative; padding-left: 40px; margin: 14px 0; }
+  .findings li::before { content: counter(f); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+  .callout { border-left: 3px solid var(--series-dense); background: var(--surface-1); padding: 12px 16px; border-radius: 0 8px 8px 0; max-width: 780px; margin-top: 20px; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; }
+  footer { margin-top: 64px; font-size: 13px; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<div class="toolbar"><button id="theme-toggle" type="button" aria-label="Toggle dark mode">◐ Theme</button></div>
+<main>
+{% set cv = r.cv %}{% set test = r.test %}{% set long = r.long_training %}{% set seeds = r.seed_repeats %}
+
+<header>
+  <div class="eyebrow">Deep learning case study</div>
+  <h1>Is it the convolutions, or the bottleneck?</h1>
+  <p class="lede">
+    A university lab compared a 3,999-parameter dense network with a regularized,
+    augmented CNN on Fashion-MNIST, and the CNN won by a wide margin. This page reproduces
+    the lab, then runs the controls it skipped to find out <em>why</em>.
+  </p>
+  <div class="meta">
+    <span>{{ '{:,}'.format(eda.n_train) }} training · {{ '{:,}'.format(eda.n_test) }} test images · 10 balanced classes</span>
+    <span>TensorFlow {{ r.meta.tensorflow }} · {{ r.meta.hardware }} · seed {{ r.meta.seed }}</span>
+    <a href="https://github.com/mauposad/fashion-classifier-dl">Source on GitHub</a>
+  </div>
+</header>
+
+<section class="tiles" aria-label="Headline numbers">
+  <div class="tile">
+    <div class="value">{{ test.cnn_tuned.accuracy | pct }}</div>
+    <div class="label"><span class="swatch" style="background:var(--series-cnn)"></span>test accuracy of the lab's tuned CNN (5 epochs)</div>
+  </div>
+  <div class="tile">
+    <div class="value">{{ test.dense.accuracy | pct }}</div>
+    <div class="label"><span class="swatch" style="background:var(--series-dense)"></span>Model A, the dense network with 5- and 4-unit hidden layers</div>
+  </div>
+  {% if test.mlp %}
+  <div class="tile">
+    <div class="value">{{ test.mlp.accuracy | pct }}</div>
+    <div class="label"><span class="swatch" style="background:var(--series-mlp)"></span>an ordinary dense MLP (256-128), no convolutions at all</div>
+  </div>
+  {% endif %}
+  {% if clip %}
+  <div class="tile">
+    <div class="value">{{ d.clip_best.accuracy | pct }}</div>
+    <div class="label">CLIP zero-shot, no training (lab setup: {{ d.clip_lab | pct }})</div>
+  </div>
+  {% endif %}
+</section>
+
+<h2>Key findings</h2>
+<ol class="findings">
+  <li><strong>The replication holds.</strong> Model B beats Model A by {{ d.cv_gap_ab | pp }} in 3-fold CV
+      and {{ d.test_gap_ab | pp }} on the test set, close to the original notebook
+      ({{ nb.test.dense.accuracy | pct }} vs. {{ nb.test.cnn_tuned.accuracy | pct }} test accuracy).</li>
+  {% if d.mlp_minus_dense_cv is defined %}
+  <li><strong>Most of the gap is the bottleneck, not the convolutions.</strong> A plain dense MLP with
+      normal-sized layers scores {{ d.mlp_minus_dense_cv | pp }} over Model A in CV
+      {% if d.mlp_minus_cnn_cv > 0 %}and even edges out the 5-epoch CNN ({{ d.mlp_minus_cnn_cv | pp }}){% else %}and lands {{ (-d.mlp_minus_cnn_cv) | ppu }} behind the CNN{% endif %}.
+      Squeezing 784 pixels through 5 then 4 units discards most of the image.</li>
+  {% endif %}
+  {% if d.noaug_minus_aug_cv is defined %}
+  <li><strong>At 5 epochs, augmentation {{ 'costs' if d.noaug_minus_aug_cv > 0 else 'buys' }} accuracy.</strong>
+      The same CNN without random flips, rotations and shifts scores {{ d.noaug_minus_aug_cv | abs | ppu }}
+      {{ 'higher' if d.noaug_minus_aug_cv > 0 else 'lower' }} in CV. Augmentation is a regularizer that pays off over long training;
+      five epochs are not enough for it to pay for itself.</li>
+  {% endif %}
+  <li><strong>The L2 search found noise.</strong> The five candidates' mean CV accuracies span only
+      {{ d.l2_range | ppu(2) }}, {{ 'less' if d.l2_range < d.l2_mean_fold_sd else 'more' }} than the typical fold-to-fold SD of {{ d.l2_mean_fold_sd | ppu(2) }}.
+      {% if d.seed_sd_cnn is defined %}On the test set the tuned and default CNNs differ by {{ d.tuned_minus_default_test | pp(2) }},
+      while retraining either with a new seed has a seed-to-seed SD of up to {{ d.seed_sd_cnn | ppu(2) }}.{% endif %}</li>
+  <li><strong>The errors are the upper-body garments.</strong> {{ d.hardest[0] }} is the hardest class (F1 {{ d.hardest[1].f1 | f3 }}), and the
+      top confusions are {% for c in d.top_confusions[:3] %}{{ c.true }} → {{ c.predicted }} ({{ c.count }}){{ ', ' if not loop.last else '' }}{% endfor %}.
+      Their average images are almost identical (cosine {{ d.upper_body_pair.cosine | f3 }} for {{ d.upper_body_pair.a }}/{{ d.upper_body_pair.b }}).</li>
+  {% if clip %}
+  <li><strong>CLIP's zero-shot score is mostly a preprocessing problem.</strong> The lab's setup gives {{ d.clip_lab | pct }};
+      {{ d.clip_best.label | lower }} gives {{ d.clip_best.accuracy | pct }}. Fashion-MNIST is light-on-black, the reverse of the product photos CLIP learned from.</li>
+  {% endif %}
+</ol>
+
+<h2>1 · The data</h2>
+<p>
+  Fashion-MNIST has {{ '{:,}'.format(eda.n_train) }} training and {{ '{:,}'.format(eda.n_test) }} test images, 28 × 28 grayscale,
+  with exactly {{ eda.train_counts['Shirt'] }} training images per class, so a majority-class guess scores {{ eda.majority_baseline_accuracy | pct(0) }}.
+  {{ eda.share_zero_pixels | pct(0) }} of all pixels are pure background.
+</p>
+<div class="grid-2">
+  <div class="card">
+    <img src="assets/samples.png" alt="Grid of eight example images for each of the ten Fashion-MNIST classes" loading="lazy">
+  </div>
+  <div class="card">
+    <div class="subtitle">T-shirt/top, Pullover, Coat and Shirt share one silhouette: the classifiers confuse exactly these.</div>
+    <img src="assets/mean_images.png" alt="Mean image of each class" loading="lazy">
+  </div>
+</div>
+
+<h2>2 · Model A vs. Model B, and the controls the lab skipped</h2>
+<p>
+  The lab trained both models for {{ r.meta.epochs }} epoch{{ 's' if r.meta.epochs != 1 else '' }} (batch {{ r.meta.batch_size }}, Adam) on the same
+  {{ r.meta.n_splits }} stratified folds. <strong>Model A</strong> is flatten → Dense(5, ReLU) → Dropout(0.15) → Dense(4, tanh) → softmax,
+  {{ '{:,}'.format(test.dense.params) }} parameters. <strong>Model B</strong> adds random flip/rotation/shift augmentation, two
+  Conv-BatchNorm-MaxPool blocks (32 and 64 filters), Dense(64) with L2, BatchNorm, LeakyReLU and Dropout(0.3):
+  {{ '{:,}'.format(test.cnn.params) }} parameters. Two extra models, scored on the same folds, separate the ingredients.
+</p>
+<div class="card">
+  <div class="title">Cross-validated accuracy</div>
+  <div class="subtitle">Dots are folds, the bar is the mean. Hover for values. Models marked “ext.” were not in the lab.</div>
+  <div id="chart-cv" class="chart"></div>
+</div>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Model</th><th>Params</th><th>CV accuracy</th><th>CV AUC</th><th>Notebook CV acc.</th><th>s / fold</th></tr></thead>
+    <tbody>
+    {% for key, row in cv.items() | sort(attribute='1.accuracy.mean') %}
+      <tr>
+        <td>{{ row.label }}{{ ' (ext.)' if row.extension else '' }}</td>
+        <td>{{ '{:,}'.format(test[key].params) if key in test else ('{:,}'.format(test.cnn.params) if key == 'cnn_noaug' else '—') }}</td>
+        <td>{{ row.accuracy.mean | f3 }} ± {{ row.accuracy.std | f3 }}</td>
+        <td>{{ row.auc.mean | f3 }}</td>
+        <td>{% if key in nb.cv %}{{ '%.3f' % (nb.cv[key].accuracy | sum / nb.cv[key].accuracy | length) }}{% else %}—{% endif %}</td>
+        <td>{{ '%.0f' % row.train_seconds }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>3 · The L2 search</h2>
+<p>
+  The lab drew five L2 strengths log-uniformly between 10<sup>−5</sup> and 10<sup>−1</sup>
+  (the largest draw was {{ r.l2_search.candidates | map(attribute='l2') | max | sci }}) and scored each with the same CV folds. The winner,
+  {{ r.l2_search.best_l2 | sci }}, replaced the default {{ r.l2_search.default_l2 | sci }}. The grey band is the default's CV mean ± 1 SD.
+</p>
+<div class="card">
+  <div class="title">Mean CV accuracy ± 1 SD per L2 candidate</div>
+  <div class="subtitle">Log-scaled x axis.{% if d.l2_range < d.l2_mean_fold_sd %} The candidates differ by less than the folds do.{% endif %}</div>
+  <div id="chart-l2" class="chart"></div>
+</div>
+
+<h2>4 · Test set</h2>
+<p>
+  Each model is retrained on all {{ '{:,}'.format(r.meta.n_train) }} training images and scored once on the {{ '{:,}'.format(r.meta.n_test) }} test images.
+  {% if seeds %}The three lab models are also retrained with {{ seeds.cnn.seeds }} different seeds to measure how much of any difference is run-to-run noise.{% endif %}
+</p>
+<div class="card">
+  <div class="title">Test accuracy</div>
+  <div class="subtitle">Coloured dot = this run · ring = original notebook · grey = other seeds.</div>
+  <div id="chart-test" class="chart"></div>
+</div>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Model</th><th>Test acc.</th><th>Macro AUC</th><th>Notebook acc.</th><th>Seed mean ± SD</th><th>Train time</th></tr></thead>
+    <tbody>
+    {% for key, row in test.items() | sort(attribute='1.accuracy') %}
+      <tr>
+        <td>{{ row.label }}{{ ' (ext.)' if row.extension else '' }}</td>
+        <td>{{ row.accuracy | f3 }}</td>
+        <td>{{ row.auc_macro_ovr | f3 }}</td>
+        <td>{{ nb.test[key].accuracy | f3 if key in nb.test else '—' }}</td>
+        <td>{% if key in seeds %}{{ seeds[key].mean | f3 }} ± {{ seeds[key].std | f3 }}{% else %}—{% endif %}</td>
+        <td>{{ row.train_seconds | mins }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if long %}
+<h2>5 · What five epochs leave on the table</h2>
+<p>
+  The lab stopped every model after {{ r.meta.epochs }} epoch{{ 's' if r.meta.epochs != 1 else '' }}. Training on a {{ '{:,}'.format(r.meta.n_train - r.meta.long_val_size) }}/{{ '{:,}'.format(r.meta.long_val_size) }}
+  split for {{ (long.values() | first).history.val_accuracy | length }} epochs shows how far each model was from converging.
+</p>
+<div class="card">
+  <div class="title">Validation accuracy by epoch</div>
+  <div class="subtitle">Dashed vertical line: where the lab stopped. Hover for values.</div>
+  <div id="chart-long" class="chart tall"></div>
+</div>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Model</th><th>Val. acc. at epoch {{ r.meta.epochs }}</th><th>Best val. acc.</th><th>Best epoch</th><th>Test acc. after {{ (long.values() | first).history.val_accuracy | length }} epochs</th></tr></thead>
+    <tbody>
+    {% for key, row in long.items() %}
+      <tr><td>{{ row.label }}{{ ' (no aug.)' if key == 'cnn_noaug' and 'no aug' not in row.label else '' }}</td>
+        <td>{{ row.val_accuracy_at_lab_epochs | f3 }}</td><td>{{ row.best_val_accuracy | f3 }}</td>
+        <td>{{ row.best_epoch }}</td><td>{{ row.test_accuracy_final | f3 }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<h2>{{ '6' if long else '5' }} · Where the CNN goes wrong</h2>
+<p>
+  Of {{ '{:,}'.format(r.meta.n_test) }} test images the tuned CNN misclassifies {{ '{:,}'.format(r.misclassified.count) }}. Its mean confidence is
+  {{ r.misclassified.mean_confidence_right | pct(0) }} when right and {{ r.misclassified.mean_confidence_wrong | pct(0) }} when wrong{% if r.misclassified.mean_confidence_wrong is not none and r.misclassified.mean_confidence_right is not none and r.misclassified.mean_confidence_right - r.misclassified.mean_confidence_wrong > 0.1 %},
+  so low confidence is a usable flag for human review{% endif %}.
+</p>
+<div class="card">
+  <div class="controls" id="cm-controls" role="group" aria-label="Choose model"></div>
+  <div class="grid-2">
+    <div>
+      <div class="title">Confusion matrix</div>
+      <div class="subtitle">Share of each true class (rows) predicted as each class (columns).</div>
+      <div id="chart-cm" class="chart tall"></div>
+    </div>
+    <div>
+      <div class="title">Per-class F1</div>
+      <div class="subtitle">All test models; sorted by the tuned CNN.</div>
+      <div id="chart-f1" class="chart tall"></div>
+    </div>
+  </div>
+</div>
+<div class="card">
+  <div class="subtitle">Several of the model's most confident mistakes are arguably label noise.</div>
+  <img src="assets/misclassified.png" alt="Gallery of the most confident misclassifications" loading="lazy">
+</div>
+<div class="card table-wrap">
+  <div class="title">Test records 15–17, as inspected in the lab</div>
+  <table>
+    <thead><tr><th>Record</th><th>True</th><th>Predicted</th><th>Confidence</th></tr></thead>
+    <tbody>{% for s in r.samples %}<tr><td>{{ s.index }}</td><td>{{ s.true }}</td><td>{{ s.predicted }}</td><td>{{ s.confidence | pct(0) }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+
+{% if clip %}
+<h2>{{ '7' if long else '6' }} · CLIP zero-shot</h2>
+<p>
+  The lab's second part asked whether CLIP ({{ clip.model }}) could classify Fashion-MNIST with no training, by matching each image
+  against a text prompt per class. It reproduces the notebook's {{ clip.notebook_accuracy | pct }}, and two cheap changes add more than any
+  architecture tweak above.
+</p>
+<div class="card">
+  <div class="title">Zero-shot test accuracy by prompt and image polarity</div>
+  <div class="subtitle">{{ '{:,}'.format(clip.n_test) }} test images. Dashed line: 10% chance.</div>
+  <div id="chart-clip" class="chart"></div>
+</div>
+{% endif %}
+
+<div class="callout">
+  <strong>Caveats.</strong> All models are trained on CPU with TensorFlow's global seed fixed, so reruns on the same
+  machine match, but other hardware or library versions can shift accuracies by a few tenths of a point (compare the
+  seed spread). The lab's 5-epoch budget is kept for every comparison except the learning curves, so "better" here means
+  "better at 5 epochs". The test set was used once per model; no choice in this study was made by looking at it.
+</div>
+
+<h2>Next steps</h2>
+<ul>
+  <li><strong>Augmentation with a real budget:</strong> train the augmented and plain CNNs to convergence with early stopping.</li>
+  <li><strong>A specialist for upper-body garments:</strong> a second-stage classifier for T-shirt/Pullover/Coat/Shirt, or routing low-confidence predictions to review.</li>
+  <li><strong>Tune what matters:</strong> learning rate and epochs move accuracy far more than L2 here.</li>
+  <li><strong>Few-shot CLIP:</strong> a linear probe on CLIP image features would show how much of the gap to the CNN is the zero-shot setup.</li>
+</ul>
+
+<h2>Reproduce it</h2>
+<pre><code>git clone https://github.com/mauposad/fashion-classifier-dl.git
+cd fashion-classifier-dl
+make install
+make pipeline     # ingest → eda → train → report; a few hours on CPU, fits are cached
+make install-clip && make clip   # optional CLIP stage</code></pre>
+
+<footer>
+  Generated {{ generated }} by <code>fashion-dl report</code> v{{ version }}.
+  Data: <a href="https://github.com/zalandoresearch/fashion-mnist">Fashion-MNIST</a> (Zalando Research, MIT license).
+</footer>
+</main>
+
+<script id="report-data" type="application/json">{{ data_json | safe }}</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById("report-data").textContent);
+  const R = D.results;
+  const $ = (id) => document.getElementById(id);
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const config = { displayModeBar: false, responsive: true };
+  const CLASSES = Object.keys(R.test.cnn_tuned.per_class);
+  const colorOf = (key) => key.startsWith("cnn") ? css("--series-cnn") : key === "dense" ? css("--series-dense") : key === "mlp" ? css("--series-mlp") : css("--series-muted");
+  const pct = (v, n = 1) => (100 * v).toFixed(n) + "%";
+
+  function baseLayout(extra = {}) {
+    const text = css("--text-primary"), muted = css("--text-secondary"), grid = css("--grid");
+    const axis = { gridcolor: grid, zerolinecolor: grid, linecolor: grid, tickfont: { color: muted, size: 12 },
+                   title: { font: { color: muted, size: 12 } }, automargin: true };
+    return Object.assign({
+      paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+      font: { family: getComputedStyle(document.body).fontFamily, color: text, size: 13 },
+      margin: { l: 8, r: 12, t: 8, b: 8 },
+      hoverlabel: { bgcolor: css("--surface-1"), bordercolor: grid, font: { color: text } },
+      xaxis: { ...axis }, yaxis: { ...axis },
+      legend: { orientation: "h", y: 1.08, x: 0, font: { color: muted } },
+      showlegend: false,
+    }, extra);
+  }
+  const axTitle = (text) => ({ text, font: { color: css("--text-secondary"), size: 12 } });
+
+  // ---- CV dot plot ----------------------------------------------------------
+  function drawCV() {
+    const keys = Object.keys(R.cv).sort((a, b) => R.cv[a].accuracy.mean - R.cv[b].accuracy.mean);
+    const label = (k) => R.cv[k].label + (R.cv[k].extension ? " (ext.)" : "");
+    const traces = [];
+    keys.forEach((k) => {
+      const a = R.cv[k].accuracy;
+      traces.push({ type: "scatter", mode: "markers", x: a.values, y: a.values.map(() => label(k)),
+        marker: { color: colorOf(k), size: 11, line: { color: css("--surface-1"), width: 2 } },
+        customdata: a.values.map((_, i) => i + 1),
+        hovertemplate: `<b>${label(k)}</b><br>fold %{customdata}: %{x:.4f}<extra></extra>` });
+      traces.push({ type: "scatter", mode: "markers", x: [a.mean], y: [label(k)],
+        marker: { symbol: "line-ns", size: 26, line: { color: css("--text-primary"), width: 3 } },
+        hovertemplate: `<b>${label(k)}</b><br>mean ${a.mean.toFixed(4)} ± ${a.std.toFixed(4)}<extra></extra>` });
+    });
+    Plotly.react($("chart-cv"), traces, baseLayout({
+      xaxis: { ...baseLayout().xaxis, title: axTitle("validation accuracy"), tickformat: ".0%" },
+      yaxis: { ...baseLayout().yaxis, categoryorder: "array", categoryarray: keys.map(label) },
+    }), config);
+  }
+
+  // ---- L2 search --------------------------------------------------------------
+  function drawL2() {
+    const c = [...R.l2_search.candidates].sort((a, b) => a.l2 - b.l2);
+    const def = R.cv.cnn.accuracy;
+    const xs = c.map(v => v.l2);
+    Plotly.react($("chart-l2"), [
+      { type: "scatter", mode: "lines+markers", x: xs, y: c.map(v => v.accuracy.mean),
+        error_y: { type: "data", array: c.map(v => v.accuracy.std), color: css("--series-cnn"), thickness: 1.5, width: 4 },
+        line: { color: css("--series-cnn"), width: 2 }, marker: { size: 10, color: css("--series-cnn"), line: { color: css("--surface-1"), width: 2 } },
+        customdata: c.map(v => [v.accuracy.std, v.auc.mean]),
+        hovertemplate: "L2 %{x:.2e}<br>CV accuracy %{y:.4f} ± %{customdata[0]:.4f}<br>CV AUC %{customdata[1]:.4f}<extra></extra>" },
+    ], baseLayout({
+      xaxis: { ...baseLayout().xaxis, type: "log", title: axTitle("L2 strength (log scale)"), exponentformat: "power" },
+      yaxis: { ...baseLayout().yaxis, title: axTitle("mean CV accuracy ± 1 SD"), tickformat: ".1%" },
+      shapes: [
+        { type: "rect", xref: "paper", x0: 0, x1: 1, y0: def.mean - def.std, y1: def.mean + def.std, fillcolor: css("--grid"), line: { width: 0 }, layer: "below" },
+        { type: "line", xref: "paper", x0: 0, x1: 1, y0: def.mean, y1: def.mean, line: { color: css("--series-muted"), width: 1, dash: "dash" } },
+      ],
+      annotations: [{ xref: "paper", x: 0, y: def.mean + def.std, yanchor: "bottom", xanchor: "left", showarrow: false,
+        text: `default L2 ${R.l2_search.default_l2.toExponential(0)}: ${def.mean.toFixed(3)} ± ${def.std.toFixed(3)}`, font: { size: 11, color: css("--text-secondary") } }],
+    }), config);
+  }
+
+  // ---- test accuracy ------------------------------------------------------------
+  function drawTest() {
+    const keys = Object.keys(R.test).sort((a, b) => R.test[a].accuracy - R.test[b].accuracy);
+    const label = (k) => R.test[k].label + (R.test[k].extension ? " (ext.)" : "");
+    const traces = [];
+    keys.forEach((k) => {
+      const s = R.seed_repeats[k];
+      if (s && s.values.length > 1) traces.push({ type: "scatter", mode: "markers", x: s.values, y: s.values.map(() => label(k)),
+        marker: { color: css("--series-muted"), size: 7 }, hovertemplate: `<b>${label(k)}</b><br>other seed: %{x:.4f}<extra></extra>` });
+      const nb = R.notebook.test[k];
+      if (nb) traces.push({ type: "scatter", mode: "markers", x: [nb.accuracy], y: [label(k)],
+        marker: { color: "rgba(0,0,0,0)", size: 16, line: { color: css("--text-primary"), width: 2 } },
+        hovertemplate: `<b>${label(k)}</b><br>original notebook: %{x:.4f}<extra></extra>` });
+      traces.push({ type: "scatter", mode: "markers+text", x: [R.test[k].accuracy], y: [label(k)],
+        text: [R.test[k].accuracy.toFixed(3)], textposition: "top center", textfont: { size: 11, color: css("--text-primary") },
+        marker: { color: colorOf(k), size: 13, line: { color: css("--surface-1"), width: 2 } },
+        hovertemplate: `<b>${label(k)}</b><br>test accuracy %{x:.4f}<br>macro AUC ${R.test[k].auc_macro_ovr.toFixed(4)}<extra></extra>` });
+    });
+    Plotly.react($("chart-test"), traces, baseLayout({
+      xaxis: { ...baseLayout().xaxis, title: axTitle("test accuracy"), tickformat: ".0%" },
+      yaxis: { ...baseLayout().yaxis, categoryorder: "array", categoryarray: keys.map(label) },
+    }), config);
+  }
+
+  // ---- learning curves ------------------------------------------------------------
+  function drawLong() {
+    if (!$("chart-long")) return;
+    const traces = Object.entries(R.long_training).map(([k, run]) => {
+      const va = run.history.val_accuracy;
+      return { type: "scatter", mode: "lines", name: run.label, x: va.map((_, i) => i + 1), y: va,
+        line: { color: colorOf(k), width: 2, dash: k === "cnn_noaug" ? "dash" : "solid" },
+        hovertemplate: `<b>${run.label}</b><br>epoch %{x}: %{y:.4f}<extra></extra>` };
+    });
+    const annotations = Object.entries(R.long_training).map(([k, run]) => {
+      const va = run.history.val_accuracy;
+      return { x: va.length, y: va[va.length - 1], xanchor: "left", text: " " + run.label, showarrow: false, font: { size: 11, color: css("--text-primary") } };
+    });
+    Plotly.react($("chart-long"), traces, baseLayout({
+      margin: { l: 8, r: 190, t: 8, b: 8 },
+      xaxis: { ...baseLayout().xaxis, title: axTitle("epoch") },
+      yaxis: { ...baseLayout().yaxis, title: axTitle("validation accuracy"), tickformat: ".0%" },
+      shapes: [{ type: "line", x0: R.meta.epochs, x1: R.meta.epochs, yref: "paper", y0: 0, y1: 1, line: { color: css("--series-muted"), width: 1, dash: "dash" } }],
+      annotations,
+    }), config);
+  }
+
+  // ---- confusion matrix + F1 ----------------------------------------------------------
+  let cmKey = "cnn_tuned";
+  function buildControls() {
+    const wrap = $("cm-controls"); wrap.innerHTML = "";
+    Object.keys(R.test).forEach((k) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = R.test[k].label;
+      b.setAttribute("aria-pressed", String(k === cmKey));
+      b.onclick = () => { cmKey = k; buildControls(); drawCM(); };
+      wrap.appendChild(b);
+    });
+  }
+  function drawCM() {
+    const cm = R.test[cmKey].confusion_matrix;
+    const share = cm.map(row => { const s = row.reduce((a, b) => a + b, 0) || 1; return row.map(v => v / s); });
+    Plotly.react($("chart-cm"), [{ type: "heatmap", z: share, x: CLASSES, y: CLASSES, customdata: cm, zmin: 0, zmax: 1,
+      colorscale: [[0, css("--seq-0")], [0.15, css("--seq-1")], [0.6, css("--seq-2")], [1, css("--seq-3")]],
+      xgap: 2, ygap: 2, colorbar: { thickness: 10, tickformat: ".0%", tickfont: { color: css("--text-secondary") } },
+      hovertemplate: "true <b>%{y}</b> → predicted <b>%{x}</b><br>%{customdata} images (%{z:.1%})<extra></extra>" }],
+      baseLayout({ yaxis: { ...baseLayout().yaxis, autorange: "reversed", title: axTitle("true") },
+                   xaxis: { ...baseLayout().xaxis, tickangle: -45, title: axTitle("predicted") } }), config);
+  }
+  function drawF1() {
+    const order = [...CLASSES].sort((a, b) => R.test.cnn_tuned.per_class[a].f1 - R.test.cnn_tuned.per_class[b].f1);
+    const keys = ["dense", "mlp", "cnn_tuned"].filter(k => R.test[k]);
+    Plotly.react($("chart-f1"), keys.map(k => ({ type: "scatter", mode: "markers", name: R.test[k].label,
+      x: order.map(c => R.test[k].per_class[c].f1), y: order,
+      marker: { color: colorOf(k), size: 11, line: { color: css("--surface-1"), width: 2 } },
+      hovertemplate: `<b>${R.test[k].label}</b><br>%{y}: F1 %{x:.3f}<extra></extra>` })),
+      baseLayout({ showlegend: true, legend: { orientation: "h", y: -0.12, x: 0, font: { color: css("--text-secondary") } },
+        xaxis: { ...baseLayout().xaxis, title: axTitle("F1"), range: [0, 1.02] } }), config);
+  }
+
+  // ---- CLIP ---------------------------------------------------------------------
+  function drawClip() {
+    if (!D.clip || !$("chart-clip")) return;
+    const v = D.clip.variants;
+    const keys = Object.keys(v).sort((a, b) => v[a].accuracy - v[b].accuracy);
+    Plotly.react($("chart-clip"), [{ type: "bar", orientation: "h", x: keys.map(k => v[k].accuracy), y: keys.map(k => v[k].label),
+      marker: { color: keys.map(k => k === "lab" ? css("--series-muted") : css("--series-cnn")) },
+      text: keys.map(k => pct(v[k].accuracy)), textposition: "outside", cliponaxis: false, textfont: { color: css("--text-primary") },
+      customdata: keys.map(k => [v[k].template, v[k].invert ? "inverted" : "raw"]),
+      hovertemplate: "<b>%{y}</b><br>prompt: “%{customdata[0]}”<br>images: %{customdata[1]}<br>accuracy %{x:.1%}<extra></extra>" }],
+      baseLayout({ bargap: 0.4, xaxis: { ...baseLayout().xaxis, range: [0, 1], tickformat: ".0%", title: axTitle("zero-shot test accuracy") },
+        shapes: [{ type: "line", x0: 0.1, x1: 0.1, yref: "paper", y0: 0, y1: 1, line: { color: css("--series-muted"), width: 1, dash: "dash" } }] }), config);
+  }
+
+  function drawAll() { drawCV(); drawL2(); drawTest(); drawLong(); buildControls(); drawCM(); drawF1(); drawClip(); }
+
+  const root = document.documentElement;
+  const stored = localStorage.getItem("theme");
+  if (stored) root.dataset.theme = stored;
+  $("theme-toggle").onclick = () => {
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    localStorage.setItem("theme", root.dataset.theme);
+    drawAll();
+  };
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>

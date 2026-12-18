@@ -74,6 +74,12 @@ def test_train_stage_end_to_end(project, monkeypatch):
                  "per_class_f1", "misclassified", "learning_curves"):  # fmt: skip
         assert (figs / f"{name}.png").stat().st_size > 0
 
+    cli.main(["report", "-c", str(cfg_path)])
+    html = (root / "docs" / "index.html").read_text()
+    assert "Key findings" in html and "report-data" in html
+    assert (root / "docs" / ".nojekyll").exists()
+    assert (root / "docs" / "assets" / "misclassified.png").exists()
+
     # second run is served from the cache and reproduces the same numbers
     cli.main(["train", "-c", str(cfg_path), "--quick"])
     again = json.loads((root / "reports" / "results.json").read_text())

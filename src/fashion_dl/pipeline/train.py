@@ -210,6 +210,7 @@ def _meta(cfg: PipelineConfig, quick: bool, split: data.Split, seconds: float) -
         "epochs": s.epochs,
         "batch_size": s.batch_size,
         "n_splits": s.n_splits,
+        "long_val_size": s.long_val_size,
         "n_train": int(len(split.y_train)),
         "n_test": int(len(split.y_test)),
         "runtime_seconds": seconds,

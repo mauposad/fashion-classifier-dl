@@ -3,6 +3,7 @@
 ingest  -> data/raw/fashion_mnist.npz
 eda     -> reports/eda.json, reports/figures/eda/*.png
 train   -> reports/results.json, reports/figures/*.png (fits cached in models/cache)
+report  -> docs/index.html (+ docs/assets/*.png)
 clip    -> reports/clip.json (optional, needs the [clip] extra)
 """
 
@@ -13,7 +14,7 @@ import time
 from collections.abc import Callable
 
 from ..config import PipelineConfig
-from . import clip, eda, ingest, train
+from . import clip, eda, ingest, report, train
 
 log = logging.getLogger("fashion_dl")
 
@@ -21,6 +22,7 @@ STAGES: dict[str, Callable[..., object]] = {
     "ingest": ingest.run,
     "eda": eda.run,
     "train": train.run,
+    "report": report.run,
 }
 
 #: stages that only run when named explicitly (optional dependencies)

@@ -1,4 +1,4 @@
-.PHONY: install install-clip clip pipeline ingest eda train quick test lint format clean
+.PHONY: install install-clip clip pipeline ingest eda train report quick test lint format clean
 
 install:          ## create .venv and install the package with dev extras
 	uv venv --python 3.12
@@ -11,7 +11,7 @@ install-clip:     ## add the optional CLIP stage's dependencies (CPU build of to
 pipeline:         ## run every stage (CPU: a few hours; fits are cached and resumable)
 	uv run --no-sync fashion-dl all
 
-ingest eda train:
+ingest eda train report:
 	uv run --no-sync fashion-dl $@
 
 clip:             ## CLIP zero-shot baseline on the test set (needs install-clip)
