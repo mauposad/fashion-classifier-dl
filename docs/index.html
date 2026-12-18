@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fashion-MNIST · dense vs. CNN case study</title>
+<meta name="description" content="A tiny dense network vs. a regularized CNN on Fashion-MNIST: cross-validation, an L2 search, and what actually explains the gap. A reproducible case study.">
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f7f7f5;
+    --surface-1: #ffffff;
+    --border: #e3e3df;
+    --grid: #ececec;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent: #257de0;
+    --series-cnn: #257de0;
+    --series-dense: #f47230;
+    --series-mlp: #00b894;
+    --series-muted: #9c9c9c;
+    --ref-line: #191919;
+    --code-bg: #f0f0ec;
+    --seq-0: #ffffff; --seq-1: #cfe2f8; --seq-2: #257de0; --seq-3: #0b3d78;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-0: #121212; --surface-1: #191919; --border: #2e2e2e; --grid: #2a2a2a;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+      --series-cnn: #338ced; --series-dense: #e76624; --series-mlp: #00a888; --series-muted: #6b6b6b;
+      --ref-line: #efefef; --code-bg: #232323;
+      --seq-0: #191919; --seq-1: #1d3a5c; --seq-2: #338ced; --seq-3: #cfe2f8;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #121212; --surface-1: #191919; --border: #2e2e2e; --grid: #2a2a2a;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+    --series-cnn: #338ced; --series-dense: #e76624; --series-mlp: #00a888; --series-muted: #6b6b6b;
+    --ref-line: #efefef; --code-bg: #232323;
+    --seq-0: #191919; --seq-1: #1d3a5c; --seq-2: #338ced; --seq-3: #cfe2f8;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface-0); color: var(--text-primary);
+    font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 48px 24px 80px; }
+  a { color: var(--accent); }
+  header .eyebrow { text-transform: uppercase; letter-spacing: .08em; font-size: 12px; color: var(--text-secondary); font-weight: 600; }
+  h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; margin: 8px 0 12px; }
+  h2 { font-size: 24px; margin: 56px 0 8px; }
+  h3 { font-size: 17px; margin: 24px 0 6px; }
+  .lede { font-size: 18px; color: var(--text-secondary); max-width: 740px; margin: 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 16px; font-size: 14px; color: var(--text-secondary); }
+  .toolbar { position: fixed; top: 12px; right: 12px; z-index: 5; }
+  .toolbar button { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+  p { max-width: 760px; }
+  .muted { color: var(--text-secondary); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 32px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .tile .value { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tile .label { font-size: 14px; color: var(--text-secondary); margin-top: 6px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-top: 16px; }
+  .card .title { font-weight: 600; font-size: 15px; }
+  .card .subtitle { font-size: 13px; color: var(--text-secondary); margin-bottom: 4px; }
+  .card img { width: 100%; height: auto; display: block; border-radius: 6px; }
+  .chart { width: 100%; height: 340px; }
+  .chart.tall { height: 460px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+  .controls button { border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary);
+    border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .controls button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  tr.group td { text-align: left; font-weight: 600; color: var(--text-secondary); padding-top: 16px; }
+  .table-wrap { overflow-x: auto; }
+
+  .findings { counter-reset: f; list-style: none; padding: 0; max-width: 780px; }
+  .findings li { counter-increment: f; position: relative; padding-left: 40px; margin: 14px 0; }
+  .findings li::before { content: counter(f); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; }
+  .callout { border-left: 3px solid var(--series-dense); background: var(--surface-1); padding: 12px 16px; border-radius: 0 8px 8px 0; max-width: 780px; margin-top: 20px; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; }
+  footer { margin-top: 64px; font-size: 13px; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<div class="toolbar"><button id="theme-toggle" type="button" aria-label="Toggle dark mode">◐ Theme</button></div>
+<main>
+
+<header>
+  <div class="eyebrow">Deep learning case study</div>
+  <h1>Is it the convolutions, or the bottleneck?</h1>
+  <p class="lede">
+    A university lab compared a 3,999-parameter dense network with a regularized,
+    augmented CNN on Fashion-MNIST, and the CNN won by a wide margin. This page reproduces
+    the lab, then runs the controls it skipped to find out <em>why</em>.
+  </p>
+  <div class="meta">
+    <span>60,000 training · 10,000 test images · 10 balanced classes</span>
+    <span>TensorFlow 2.21.0 · GPU (Tesla T4) · seed 2027</span>
+    <a href="https://github.com/mauposad/fashion-classifier-dl">Source on GitHub</a>
+  </div>
+</header>
+
+<section class="tiles" aria-label="Headline numbers">
+  <div class="tile">
+    <div class="value">85.0%</div>
+    <div class="label"><span class="swatch" style="background:var(--series-cnn)"></span>test accuracy of the lab's tuned CNN (5 epochs)</div>
+  </div>
+  <div class="tile">
+    <div class="value">56.6%</div>
+    <div class="label"><span class="swatch" style="background:var(--series-dense)"></span>Model A, the dense network with 5- and 4-unit hidden layers</div>
+  </div>
+  <div class="tile">
+    <div class="value">86.9%</div>
+    <div class="label"><span class="swatch" style="background:var(--series-mlp)"></span>an ordinary dense MLP (256-128), no convolutions at all</div>
+  </div>
+  <div class="tile">
+    <div class="value">72.5%</div>
+    <div class="label">CLIP zero-shot, no training (lab setup: 61.5%)</div>
+  </div>
+</section>
+
+<h2>Key findings</h2>
+<ol class="findings">
+  <li><strong>The replication holds.</strong> Model B beats Model A by +17.6 pp in 3-fold CV
+      and +28.3 pp on the test set, close to the original notebook
+      (70.4% vs. 85.9% test accuracy).</li>
+  <li><strong>Most of the gap is the bottleneck, not the convolutions.</strong> A plain dense MLP with
+      normal-sized layers scores +19.6 pp over Model A in CV
+and even edges out the 5-epoch CNN (+2.0 pp).
+      Squeezing 784 pixels through 5 then 4 units discards most of the image.</li>
+  <li><strong>At 5 epochs, augmentation costs accuracy.</strong>
+      The same CNN without random flips, rotations and shifts scores 5.0 pp
+      higher in CV. Augmentation is a regularizer that pays off over long training;
+      five epochs are not enough for it to pay for itself.</li>
+  <li><strong>The L2 search found noise.</strong> The five candidates' mean CV accuracies span
+      2.21 pp, against a typical fold-to-fold SD of 1.41 pp.
+Every independent run picked a different winner (1.1e-05, 9.8e-04, 3.5e-04). On the test set the tuned and default CNNs differ by +1.15 pp,
+      while retraining either with a new seed has a seed-to-seed SD of up to 1.43 pp.</li>
+  <li><strong>The errors are the upper-body garments.</strong> Shirt is the hardest class (F1 0.623), and the
+      top confusions are Pullover → Shirt (276), Pullover → Coat (190), T-shirt/top → Shirt (190).
+      Their average images are almost identical (cosine 0.987 for Coat/Shirt).</li>
+  <li><strong>CLIP's zero-shot score is mostly a preprocessing problem.</strong> The lab's setup gives 61.5%;
+      clothing prompt, inverted images gives 72.5%. Fashion-MNIST is light-on-black, the reverse of the product photos CLIP learned from.</li>
+</ol>
+
+<h2>1 · The data</h2>
+<p>
+  Fashion-MNIST has 60,000 training and 10,000 test images, 28 × 28 grayscale,
+  with exactly 6000 training images per class, so a majority-class guess scores 10%.
+  50% of all pixels are pure background.
+</p>
+<div class="grid-2">
+  <div class="card">
+    <img src="assets/samples.png" alt="Grid of eight example images for each of the ten Fashion-MNIST classes" loading="lazy">
+  </div>
+  <div class="card">
+    <div class="subtitle">T-shirt/top, Pullover, Coat and Shirt share one silhouette: the classifiers confuse exactly these.</div>
+    <img src="assets/mean_images.png" alt="Mean image of each class" loading="lazy">
+  </div>
+</div>
+
+<h2>2 · Model A vs. Model B, and the controls the lab skipped</h2>
+<p>
+  The lab trained both models for 5 epochs (batch 128, Adam) on the same
+  3 stratified folds. <strong>Model A</strong> is flatten → Dense(5, ReLU) → Dropout(0.15) → Dense(4, tanh) → softmax,
+  3,999 parameters. <strong>Model B</strong> adds random flip/rotation/shift augmentation, two
+  Conv-BatchNorm-MaxPool blocks (32 and 64 filters), Dense(64) with L2, BatchNorm, LeakyReLU and Dropout(0.3):
+  220,874 parameters. Two extra models, scored on the same folds, separate the ingredients.
+</p>
+<div class="card">
+  <div class="title">Cross-validated accuracy</div>
+  <div class="subtitle">Dots are folds, the bar is the mean. Hover for values. Models marked “ext.” were not in the lab.</div>
+  <div id="chart-cv" class="chart"></div>
+</div>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Model</th><th>Params</th><th>CV accuracy</th><th>CV AUC</th><th>Notebook CV acc.</th><th>s / fold</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Model A · dense 5-4</td>
+        <td>3,999</td>
+        <td>0.676 ± 0.105</td>
+        <td>0.957</td>
+        <td>0.627</td>
+        <td>9</td>
+      </tr>
+      <tr>
+        <td>Model B · CNN, default L2</td>
+        <td>220,874</td>
+        <td>0.852 ± 0.026</td>
+        <td>0.989</td>
+        <td>0.859</td>
+        <td>25</td>
+      </tr>
+      <tr>
+        <td>MLP 256-128 (ext.)</td>
+        <td>235,146</td>
+        <td>0.872 ± 0.002</td>
+        <td>0.991</td>
+        <td>—</td>
+        <td>9</td>
+      </tr>
+      <tr>
+        <td>CNN, no augmentation (ext.)</td>
+        <td>220,874</td>
+        <td>0.902 ± 0.013</td>
+        <td>0.994</td>
+        <td>—</td>
+        <td>23</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>3 · The L2 search</h2>
+<p>
+  The lab drew five L2 strengths log-uniformly between 10<sup>−5</sup> and 10<sup>−1</sup>
+  (the largest draw was 9.8e-04) and scored each with the same CV folds. The winner,
+  9.8e-04, replaced the default 5.0e-04. The grey band is the default's CV mean ± 1 SD.
+</p>
+<div class="card">
+  <div class="title">Mean CV accuracy ± 1 SD per L2 candidate</div>
+  <div class="subtitle">Log-scaled x axis.</div>
+  <div id="chart-l2" class="chart"></div>
+</div>
+
+<h2>4 · Test set</h2>
+<p>
+  Each model is retrained on all 60,000 training images and scored once on the 10,000 test images.
+The three lab models are also retrained with 3 different seeds to measure how much of any difference is run-to-run noise.</p>
+<div class="card">
+  <div class="title">Test accuracy</div>
+  <div class="subtitle">Coloured dot = this run · ring = original notebook · grey = other seeds.</div>
+  <div id="chart-test" class="chart"></div>
+</div>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Model</th><th>Test acc.</th><th>Macro AUC</th><th>Notebook acc.</th><th>Seed mean ± SD</th><th>Train time</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Model A · dense 5-4</td>
+        <td>0.566</td>
+        <td>0.931</td>
+        <td>0.704</td>
+        <td>0.662 ± 0.100</td>
+        <td>11 s</td>
+      </tr>
+      <tr>
+        <td>Model B · CNN, default L2</td>
+        <td>0.838</td>
+        <td>0.987</td>
+        <td>0.858</td>
+        <td>0.834 ± 0.003</td>
+        <td>33 s</td>
+      </tr>
+      <tr>
+        <td>Model B · CNN, tuned L2</td>
+        <td>0.850</td>
+        <td>0.988</td>
+        <td>0.859</td>
+        <td>0.866 ± 0.014</td>
+        <td>33 s</td>
+      </tr>
+      <tr>
+        <td>MLP 256-128 (ext.)</td>
+        <td>0.869</td>
+        <td>0.989</td>
+        <td>—</td>
+        <td>—</td>
+        <td>12 s</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>5 · What five epochs leave on the table</h2>
+<p>
+  The lab stopped every model after 5 epochs. Training on a 50,000/10,000
+  split for 30 epochs shows how far each model was from converging.
+</p>
+<div class="card">
+  <div class="title">Validation accuracy by epoch</div>
+  <div class="subtitle">Dashed vertical line: where the lab stopped. Hover for values.</div>
+  <div id="chart-long" class="chart tall"></div>
+</div>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Model</th><th>Val. acc. at epoch 5</th><th>Best val. acc.</th><th>Best epoch</th><th>Test acc. after 30 epochs</th></tr></thead>
+    <tbody>
+      <tr><td>Model A · dense 5-4</td>
+        <td>0.573</td><td>0.751</td>
+        <td>28</td><td>0.744</td></tr>
+      <tr><td>MLP 256-128</td>
+        <td>0.882</td><td>0.898</td>
+        <td>23</td><td>0.890</td></tr>
+      <tr><td>Model B · CNN, tuned L2</td>
+        <td>0.883</td><td>0.890</td>
+        <td>22</td><td>0.828</td></tr>
+      <tr><td>CNN, no augmentation</td>
+        <td>0.896</td><td>0.922</td>
+        <td>27</td><td>0.900</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>6 · Where the CNN goes wrong</h2>
+<p>
+  Of 10,000 test images the tuned CNN misclassifies 1,505. Its mean confidence is
+  89% when right and 63% when wrong,
+  so low confidence is a usable flag for human review.
+</p>
+<div class="card">
+  <div class="controls" id="cm-controls" role="group" aria-label="Choose model"></div>
+  <div class="grid-2">
+    <div>
+      <div class="title">Confusion matrix</div>
+      <div class="subtitle">Share of each true class (rows) predicted as each class (columns).</div>
+      <div id="chart-cm" class="chart tall"></div>
+    </div>
+    <div>
+      <div class="title">Per-class F1</div>
+      <div class="subtitle">All test models; sorted by the tuned CNN.</div>
+      <div id="chart-f1" class="chart tall"></div>
+    </div>
+  </div>
+</div>
+<div class="card">
+  <div class="subtitle">Several of the model's most confident mistakes are arguably label noise.</div>
+  <img src="assets/misclassified.png" alt="Gallery of the most confident misclassifications" loading="lazy">
+</div>
+<div class="card table-wrap">
+  <div class="title">Test records 15–17, as inspected in the lab</div>
+  <table>
+    <thead><tr><th>Record</th><th>True</th><th>Predicted</th><th>Confidence</th></tr></thead>
+    <tbody><tr><td>15</td><td>Trouser</td><td>Trouser</td><td>99%</td></tr><tr><td>16</td><td>Pullover</td><td>Shirt</td><td>87%</td></tr><tr><td>17</td><td>Coat</td><td>Shirt</td><td>97%</td></tr></tbody>
+  </table>
+</div>
+
+<h2>7 · CLIP zero-shot</h2>
+<p>
+  The lab's second part asked whether CLIP (openai/clip-vit-base-patch32) could classify Fashion-MNIST with no training, by matching each image
+  against a text prompt per class. It reproduces the notebook's 61.5%, and two cheap changes add more than any
+  architecture tweak above.
+</p>
+<div class="card">
+  <div class="title">Zero-shot test accuracy by prompt and image polarity</div>
+  <div class="subtitle">10,000 test images. Dashed line: 10% chance.</div>
+  <div id="chart-clip" class="chart"></div>
+</div>
+
+<h2>Does it hold on other hardware?</h2>
+<p>
+  The whole study was also run end to end on 1 other setup, with the
+  same code, seed and folds. GPU kernels are not bit-for-bit deterministic and library versions differ, so individual
+  numbers move by a few points, most for the unstable Model A. The findings above are the ones
+  that hold in every run.
+</p>
+<div class="card table-wrap">
+  <table>
+    <thead><tr><th>Metric</th><th>Notebook</th><th>This run<br><span class="muted">GPU (Tesla T4)</span></th>
+<th>CPU only (x86_64) · TF 2.22.0</th></tr></thead>
+    <tbody>
+      <tr><td>Model A, CV accuracy</td>
+        <td>0.627</td>
+        <td>0.676</td>
+        <td>0.690</td>
+      </tr>
+      <tr><td>Model B, CV accuracy</td>
+        <td>0.859</td>
+        <td>0.852</td>
+        <td>0.839</td>
+      </tr>
+      <tr><td>MLP 256-128, CV accuracy (ext.)</td>
+        <td>—</td>
+        <td>0.872</td>
+        <td>0.874</td>
+      </tr>
+      <tr><td>CNN without augmentation, CV accuracy (ext.)</td>
+        <td>—</td>
+        <td>0.902</td>
+        <td>0.905</td>
+      </tr>
+      <tr><td>L2 chosen by the search</td>
+        <td>1.1e-05</td>
+        <td>9.8e-04</td>
+        <td>3.5e-04</td>
+      </tr>
+      <tr><td>Tuned − default CNN, test accuracy</td>
+        <td>+0.1 pp</td>
+        <td>+1.2 pp</td>
+        <td>-0.6 pp</td>
+      </tr>
+      <tr><td>Model A, test accuracy</td>
+        <td>0.704</td>
+        <td>0.566</td>
+        <td>0.664</td>
+      </tr>
+      <tr><td>Tuned CNN, test accuracy</td>
+        <td>0.859</td>
+        <td>0.850</td>
+        <td>0.865</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="callout">
+  <strong>Caveats.</strong> These numbers come from one run on GPU (Tesla T4) with TensorFlow's global seed fixed.
+  GPU kernels are not bit-for-bit deterministic, and other hardware or library versions shift individual accuracies by
+  up to a few points (compare the seed spread and the hardware table). The lab's 5-epoch budget is kept for every comparison except the learning curves, so "better" here means
+  "better at 5 epochs". The test set was used once per model; no choice in this study was made by looking at it.
+</div>
+
+<h2>Next steps</h2>
+<ul>
+  <li><strong>Augmentation with a real budget:</strong> train the augmented and plain CNNs to convergence with early stopping.</li>
+  <li><strong>A specialist for upper-body garments:</strong> a second-stage classifier for T-shirt/Pullover/Coat/Shirt, or routing low-confidence predictions to review.</li>
+  <li><strong>Tune what matters:</strong> learning rate and epochs move accuracy far more than L2 here.</li>
+  <li><strong>Few-shot CLIP:</strong> a linear probe on CLIP image features would show how much of the gap to the CNN is the zero-shot setup.</li>
+</ul>
+
+<h2>Reproduce it</h2>
+<pre><code>git clone https://github.com/mauposad/fashion-classifier-dl.git
+cd fashion-classifier-dl
+make install
+make pipeline     # ingest → eda → train → report; fits are cached, so reruns resume
+make install-clip && make clip   # optional CLIP stage</code></pre>
+<p>A full run takes about 20 minutes on a free Colab T4 GPU and well over an hour on a laptop CPU:
+  open <a href="https://colab.research.google.com/github/mauposad/fashion-classifier-dl/blob/main/notebooks/train_on_colab.ipynb">notebooks/train_on_colab.ipynb</a>
+  in Colab and Run all.</p>
+
+<footer>
+  Generated 2026-12-17 by <code>fashion-dl report</code> v0.1.0.
+  Data: <a href="https://github.com/zalandoresearch/fashion-mnist">Fashion-MNIST</a> (Zalando Research, MIT license).
+</footer>
+</main>
+
+<script id="report-data" type="application/json">{"results":{"meta":{"package_version":"0.1.0","quick":false,"seed":2027,"epochs":5,"batch_size":128,"n_splits":3,"long_val_size":10000,"n_train":60000,"n_test":10000,"runtime_seconds":4.318986428000244,"tensorflow":"2.21.0","keras":"3.15.1","scikit_learn":"1.6.1","python":"3.13.18","hardware":"GPU (Tesla T4)"},"cv":{"dense":{"label":"Model A \u00b7 dense 5-4","extension":false,"accuracy":{"values":[0.5677499771118164,0.7781999707221985,0.6815999746322632],"mean":0.675849974155426,"std":0.10534275880080787},"auc":{"values":[0.9472070336341858,0.9709776639938354,0.9541351199150085],"mean":0.9574399391810099,"std":0.012225059906171214},"train_seconds":9.068045121666671},"cnn":{"label":"Model B \u00b7 CNN, default L2","extension":false,"accuracy":{"values":[0.8611000180244446,0.8725500106811523,0.8226000070571899],"mean":0.8520833452542623,"std":0.026167269754253583},"auc":{"values":[0.9902583360671997,0.9916784167289734,0.9863779544830322],"mean":0.9894382357597351,"std":0.002743747144124173},"train_seconds":25.304980665000016},"mlp":{"label":"MLP 256-128","extension":true,"accuracy":{"values":[0.8690500259399414,0.87295001745224,0.8737000226974487],"mean":0.8719000220298767,"std":0.0024964945927129587},"auc":{"values":[0.991193413734436,0.9911089539527893,0.9917739629745483],"mean":0.9913587768872579,"std":0.00036203311863504373},"train_seconds":9.337204475333351},"cnn_noaug":{"label":"CNN, no augmentation","extension":true,"accuracy":{"values":[0.9061499834060669,0.8881000280380249,0.9122999906539917],"mean":0.9021833340326945,"std":0.012578166722221657},"auc":{"values":[0.9946514964103699,0.9930080771446228,0.9947143197059631],"mean":0.9941246310869852,"std":0.0009674741450143129},"train_seconds":22.602272600000067}},"l2_search":{"candidates":[{"l2":1.0765193527903832e-05,"label":"CNN, L2=1.08e-05","extension":false,"accuracy":{"values":[0.8688499927520752,0.8742499947547913,0.8360999822616577],"mean":0.8597333232561747,"std":0.02064439658429553},"auc":{"values":[0.9908005595207214,0.9918636083602905,0.9879392981529236],"mean":0.9902011553446451,"std":0.0020296592511144167},"train_seconds":23.35842111733329},{"l2":0.0003495668198048115,"label":"CNN, L2=3.50e-04","extension":false,"accuracy":{"values":[0.8448500037193298,0.8620499968528748,0.8613499999046326],"mean":0.856083333492279,"std":0.009734642893951354},"auc":{"values":[0.9885850548744202,0.9902130365371704,0.990379273891449],"mean":0.9897257884343466,"std":0.0009913947274149022},"train_seconds":23.195863156000012},{"l2":2.1383680773861696e-05,"label":"CNN, L2=2.14e-05","extension":false,"accuracy":{"values":[0.8304499983787537,0.8387500047683716,0.8804500102996826],"mean":0.8498833378156027,"std":0.02679484328333876},"auc":{"values":[0.9875213503837585,0.9885968565940857,0.991868257522583],"mean":0.9893288215001425,"std":0.0022640074836812575},"train_seconds":22.666071216666676},{"l2":0.00098085846177097,"label":"CNN, L2=9.81e-04","extension":false,"accuracy":{"values":[0.8676499724388123,0.8744500279426575,0.8737999796867371],"mean":0.8719666600227356,"std":0.0037524637848558554},"auc":{"values":[0.9902524948120117,0.9915779829025269,0.9910054206848145],"mean":0.990945299466451,"std":0.0006647861236499258},"train_seconds":22.817457805666777},{"l2":0.0006237097510230438,"label":"CNN, L2=6.24e-04","extension":false,"accuracy":{"values":[0.8586000204086304,0.8737999796867371,0.8759499788284302],"mean":0.8694499929745992,"std":0.009457645192595643},"auc":{"values":[0.9888806343078613,0.9915265440940857,0.9926060438156128],"mean":0.9910044074058533,"std":0.0019168043825622879},"train_seconds":22.64167161299997}],"best_l2":0.00098085846177097,"default_l2":0.0005},"test":{"dense":{"label":"Model A \u00b7 dense 5-4","extension":false,"train_seconds":11.431414518999873,"params":3999,"accuracy":0.5663,"auc_macro_ovr":0.9309666444444444,"per_class":{"T-shirt/top":{"auc":0.9004015555555556,"precision":0.35868625756266204,"recall":0.83,"f1":0.5009052504526252,"support":1000},"Trouser":{"auc":0.9914812222222222,"precision":0.9671794871794872,"recall":0.943,"f1":0.9549367088607595,"support":1000},"Pullover":{"auc":0.8836250555555555,"precision":0.38204393505253104,"recall":0.8,"f1":0.5171299288946348,"support":1000},"Dress":{"auc":0.966567111111111,"precision":0.6986076986076986,"recall":0.853,"f1":0.7681224673570464,"support":1000},"Coat":{"auc":0.9162001111111111,"precision":0.6911764705882353,"recall":0.047,"f1":0.08801498127340825,"support":1000},"Sandal":{"auc":0.9604706111111111,"precision":0.7671232876712328,"recall":0.224,"f1":0.34674922600619196,"support":1000},"Shirt":{"auc":0.8157845555555556,"precision":0.330188679245283,"recall":0.105,"f1":0.15933232169954475,"support":1000},"Sneaker":{"auc":0.9944487777777777,"precision":0.8522522522522522,"recall":0.946,"f1":0.8966824644549763,"support":1000},"Bag":{"auc":0.9097413333333334,"precision":0.0,"recall":0.0,"f1":0.0,"support":1000},"Ankle boot":{"auc":0.970946111111111,"precision":0.5690298507462687,"recall":0.915,"f1":0.7016871165644172,"support":1000}},"confusion_matrix":[[830,1,9,131,2,1,25,1,0,0],[3,943,16,28,7,0,3,0,0,0],[98,2,800,12,4,0,84,0,0,0],[94,18,4,853,3,1,27,0,0,0],[31,9,801,46,47,0,66,0,0,0],[1,0,0,1,1,224,0,104,0,669],[364,1,459,68,3,0,105,0,0,0],[0,0,0,0,0,31,0,946,0,23],[892,1,5,82,1,1,8,9,0,1],[1,0,0,0,0,34,0,50,0,915]],"top_confusions":[{"true":"Bag","predicted":"T-shirt/top","count":892,"share_of_true":0.892},{"true":"Coat","predicted":"Pullover","count":801,"share_of_true":0.801},{"true":"Sandal","predicted":"Ankle boot","count":669,"share_of_true":0.669},{"true":"Shirt","predicted":"Pullover","count":459,"share_of_true":0.459},{"true":"Shirt","predicted":"T-shirt/top","count":364,"share_of_true":0.364},{"true":"T-shirt/top","predicted":"Dress","count":131,"share_of_true":0.131},{"true":"Sandal","predicted":"Sneaker","count":104,"share_of_true":0.104},{"true":"Pullover","predicted":"T-shirt/top","count":98,"share_of_true":0.098}]},"cnn":{"label":"Model B \u00b7 CNN, default L2","extension":false,"train_seconds":32.73562413600007,"params":220874,"accuracy":0.838,"auc_macro_ovr":0.9867054111111111,"per_class":{"T-shirt/top":{"auc":0.9854315555555555,"precision":0.8525179856115108,"recall":0.711,"f1":0.7753544165757906,"support":1000},"Trouser":{"auc":0.9994385555555556,"precision":0.9779116465863453,"recall":0.974,"f1":0.9759519038076152,"support":1000},"Pullover":{"auc":0.9802095555555556,"precision":0.9057239057239057,"recall":0.538,"f1":0.6750313676286073,"support":1000},"Dress":{"auc":0.9931734444444443,"precision":0.9161947904869762,"recall":0.809,"f1":0.8592671269251195,"support":1000},"Coat":{"auc":0.9793093333333334,"precision":0.5914322250639387,"recall":0.925,"f1":0.7215288611544461,"support":1000},"Sandal":{"auc":0.998317111111111,"precision":0.9589178356713427,"recall":0.957,"f1":0.9579579579579579,"support":1000},"Shirt":{"auc":0.9380762222222222,"precision":0.5665158371040724,"recall":0.626,"f1":0.5947743467933492,"support":1000},"Sneaker":{"auc":0.9971,"precision":0.9059266227657573,"recall":0.963,"f1":0.9335918565196316,"support":1000},"Bag":{"auc":0.9979606666666666,"precision":0.9344894026974951,"recall":0.97,"f1":0.9519136408243376,"support":1000},"Ankle boot":{"auc":0.9980376666666667,"precision":0.9805405405405405,"recall":0.907,"f1":0.9423376623376624,"support":1000}},"confusion_matrix":[[711,2,6,22,18,2,223,0,15,1],[1,974,1,12,4,0,4,0,4,0],[12,1,538,2,302,0,143,0,2,0],[10,18,1,809,95,1,55,0,11,0],[0,0,17,12,925,0,39,1,6,0],[0,0,0,0,0,957,0,33,7,3],[99,1,30,22,213,0,626,0,9,0],[0,0,0,0,0,19,0,963,5,13],[1,0,1,3,7,2,13,2,970,1],[0,0,0,1,0,17,2,64,9,907]],"top_confusions":[{"true":"Pullover","predicted":"Coat","count":302,"share_of_true":0.302},{"true":"T-shirt/top","predicted":"Shirt","count":223,"share_of_true":0.223},{"true":"Shirt","predicted":"Coat","count":213,"share_of_true":0.213},{"true":"Pullover","predicted":"Shirt","count":143,"share_of_true":0.143},{"true":"Shirt","predicted":"T-shirt/top","count":99,"share_of_true":0.099},{"true":"Dress","predicted":"Coat","count":95,"share_of_true":0.095},{"true":"Ankle boot","predicted":"Sneaker","count":64,"share_of_true":0.064},{"true":"Dress","predicted":"Shirt","count":55,"share_of_true":0.055}]},"cnn_tuned":{"label":"Model B \u00b7 CNN, tuned L2","extension":false,"train_seconds":32.58579441000006,"params":220874,"accuracy":0.8495,"auc_macro_ovr":0.9878874888888889,"per_class":{"T-shirt/top":{"auc":0.9858157777777777,"precision":0.8563283922462942,"recall":0.751,"f1":0.8002131060202451,"support":1000},"Trouser":{"auc":0.9994281111111111,"precision":0.9809236947791165,"recall":0.977,"f1":0.9789579158316634,"support":1000},"Pullover":{"auc":0.9823005555555555,"precision":0.9340659340659341,"recall":0.51,"f1":0.6597671410090556,"support":1000},"Dress":{"auc":0.9928802222222222,"precision":0.9055793991416309,"recall":0.844,"f1":0.8737060041407867,"support":1000},"Coat":{"auc":0.9806801111111112,"precision":0.6986076986076986,"recall":0.853,"f1":0.7681224673570464,"support":1000},"Sandal":{"auc":0.9982361111111111,"precision":0.9708939708939709,"recall":0.934,"f1":0.9520897043832823,"support":1000},"Shirt":{"auc":0.9452124444444443,"precision":0.5348169418521177,"recall":0.745,"f1":0.6226493940660259,"support":1000},"Sneaker":{"auc":0.9974676666666668,"precision":0.9070208728652751,"recall":0.956,"f1":0.9308666017526777,"support":1000},"Bag":{"auc":0.9983063333333333,"precision":0.9466537342386033,"recall":0.976,"f1":0.9611029049729197,"support":1000},"Ankle boot":{"auc":0.9985475555555555,"precision":0.9605263157894737,"recall":0.949,"f1":0.954728370221328,"support":1000}},"confusion_matrix":[[751,1,5,24,12,3,190,0,14,0],[0,977,0,13,1,0,4,0,5,0],[15,2,510,4,190,1,276,0,2,0],[14,15,0,844,56,1,64,0,6,0],[0,0,12,25,853,1,104,0,5,0],[0,0,0,0,0,934,0,51,5,10],[97,1,19,20,103,0,745,0,15,0],[0,0,0,0,0,14,0,956,3,27],[0,0,0,2,6,3,10,1,976,2],[0,0,0,0,0,5,0,46,0,949]],"top_confusions":[{"true":"Pullover","predicted":"Shirt","count":276,"share_of_true":0.276},{"true":"Pullover","predicted":"Coat","count":190,"share_of_true":0.19},{"true":"T-shirt/top","predicted":"Shirt","count":190,"share_of_true":0.19},{"true":"Coat","predicted":"Shirt","count":104,"share_of_true":0.104},{"true":"Shirt","predicted":"Coat","count":103,"share_of_true":0.103},{"true":"Shirt","predicted":"T-shirt/top","count":97,"share_of_true":0.097},{"true":"Dress","predicted":"Shirt","count":64,"share_of_true":0.064},{"true":"Dress","predicted":"Coat","count":56,"share_of_true":0.056}]},"mlp":{"label":"MLP 256-128","extension":true,"train_seconds":12.337583386999995,"params":235146,"accuracy":0.8687,"auc_macro_ovr":0.9891147111111112,"per_class":{"T-shirt/top":{"auc":0.9871951111111111,"precision":0.8192389006342494,"recall":0.775,"f1":0.7965056526207606,"support":1000},"Trouser":{"auc":0.9989721111111112,"precision":0.9877300613496932,"recall":0.966,"f1":0.9767441860465116,"support":1000},"Pullover":{"auc":0.9803202222222221,"precision":0.8415841584158416,"recall":0.68,"f1":0.7522123893805309,"support":1000},"Dress":{"auc":0.9934575555555555,"precision":0.8793273986152325,"recall":0.889,"f1":0.8841372451516658,"support":1000},"Coat":{"auc":0.9817698888888888,"precision":0.7534246575342466,"recall":0.825,"f1":0.7875894988066826,"support":1000},"Sandal":{"auc":0.9993295555555555,"precision":0.9783728115345005,"recall":0.95,"f1":0.9639776763064434,"support":1000},"Shirt":{"auc":0.955387,"precision":0.6241258741258742,"recall":0.714,"f1":0.6660447761194029,"support":1000},"Sneaker":{"auc":0.9983708888888888,"precision":0.9309338521400778,"recall":0.957,"f1":0.9437869822485208,"support":1000},"Bag":{"auc":0.9981206666666667,"precision":0.9596456692913385,"recall":0.975,"f1":0.9672619047619048,"support":1000},"Ankle boot":{"auc":0.9982241111111112,"precision":0.9531405782652044,"recall":0.956,"f1":0.9545681477783325,"support":1000}},"confusion_matrix":[[775,1,8,30,4,0,171,0,11,0],[4,966,0,22,5,0,3,0,0,0],[16,0,680,12,156,0,130,0,6,0],[26,8,4,889,38,0,31,0,4,0],[0,1,57,25,825,0,88,0,4,0],[0,0,0,0,0,950,0,31,2,17],[120,1,59,28,64,0,714,0,14,0],[0,0,0,0,0,13,0,957,0,30],[5,1,0,5,3,2,6,3,975,0],[0,0,0,0,0,6,1,37,0,956]],"top_confusions":[{"true":"T-shirt/top","predicted":"Shirt","count":171,"share_of_true":0.171},{"true":"Pullover","predicted":"Coat","count":156,"share_of_true":0.156},{"true":"Pullover","predicted":"Shirt","count":130,"share_of_true":0.13},{"true":"Shirt","predicted":"T-shirt/top","count":120,"share_of_true":0.12},{"true":"Coat","predicted":"Shirt","count":88,"share_of_true":0.088},{"true":"Shirt","predicted":"Coat","count":64,"share_of_true":0.064},{"true":"Shirt","predicted":"Pullover","count":59,"share_of_true":0.059},{"true":"Coat","predicted":"Pullover","count":57,"share_of_true":0.057}]}},"samples":[{"index":15,"true":"Trouser","predicted":"Trouser","confidence":0.9921414852142334},{"index":16,"true":"Pullover","predicted":"Shirt","confidence":0.8747188448905945},{"index":17,"true":"Coat","predicted":"Shirt","confidence":0.97066730260849}],"misclassified":{"count":1505,"mean_confidence_wrong":0.6347367167472839,"mean_confidence_right":0.8932300806045532,"most_confident":[{"index":3084,"true":"Coat","predicted":"Dress","confidence":0.9995067119598389},{"index":2914,"true":"Sneaker","predicted":"Ankle boot","confidence":0.9993076324462891},{"index":8532,"true":"Sandal","predicted":"Sneaker","confidence":0.9985544085502625},{"index":1111,"true":"T-shirt/top","predicted":"Dress","confidence":0.9982925057411194},{"index":5077,"true":"Ankle boot","predicted":"Sneaker","confidence":0.9946934580802917},{"index":8742,"true":"Dress","predicted":"Sandal","confidence":0.9946040511131287},{"index":3745,"true":"Ankle boot","predicted":"Sneaker","confidence":0.9934740662574768},{"index":3999,"true":"Ankle boot","predicted":"Sandal","confidence":0.9932669401168823},{"index":787,"true":"Trouser","predicted":"Dress","confidence":0.9927082657814026},{"index":3531,"true":"T-shirt/top","predicted":"Dress","confidence":0.9915055632591248},{"index":5946,"true":"Ankle boot","predicted":"Sandal","confidence":0.9914568066596985},{"index":4405,"true":"Sandal","predicted":"Sneaker","confidence":0.9904329776763916},{"index":3291,"true":"Sneaker","predicted":"Sandal","confidence":0.9884451627731323},{"index":2599,"true":"T-shirt/top","predicted":"Bag","confidence":0.9875512719154358},{"index":5685,"true":"Sandal","predicted":"Ankle boot","confidence":0.9872019290924072},{"index":602,"true":"Sneaker","predicted":"Bag","confidence":0.9871276617050171}]},"seed_repeats":{"dense":{"label":"Model A \u00b7 dense 5-4","seeds":3,"values":[0.5663,0.7663,0.6539],"mean":0.6621666666666667,"std":0.10025593914244346},"cnn":{"label":"Model B \u00b7 CNN, default L2","seeds":3,"values":[0.838,0.8329,0.8324],"mean":0.8344333333333335,"std":0.003098924544633702},"cnn_tuned":{"label":"Model B \u00b7 CNN, tuned L2","seeds":3,"values":[0.8495,0.875,0.8735],"mean":0.866,"std":0.01430908802125418}},"long_training":{"dense":{"label":"Model A \u00b7 dense 5-4","history":{"accuracy":[0.355320006608963,0.5188199877738953,0.5299400091171265,0.5239199995994568,0.5089200139045715,0.5060200095176697,0.5322200059890747,0.5742999911308289,0.5857800245285034,0.5951200127601624,0.5971199870109558,0.6000400185585022,0.6052600145339966,0.610539972782135,0.6125800013542175,0.6206200122833252,0.6256200075149536,0.6317999958992004,0.6358799934387207,0.636139988899231,0.640720009803772,0.6456800103187561,0.6597999930381775,0.6703000068664551,0.6755399703979492,0.6764000058174133,0.6809999942779541,0.6813200116157532,0.6843199729919434,0.6833000183105469],"auc":[0.8483823537826538,0.9008588194847107,0.9121885299682617,0.9175904393196106,0.9221909642219543,0.9256343841552734,0.9278213381767273,0.9349960088729858,0.9404398202896118,0.9431375861167908,0.943107545375824,0.9444020986557007,0.9451146721839905,0.9462932348251343,0.9463189840316772,0.9474250078201294,0.9483896493911743,0.9493422508239746,0.9499614834785461,0.9500222206115723,0.9512385129928589,0.9517664909362793,0.9533960819244385,0.9549720287322998,0.9565752148628235,0.9566705226898193,0.9574853777885437,0.9575908184051514,0.9585514068603516,0.9579773545265198],"loss":[1.7627276182174683,1.4298744201660156,1.301957368850708,1.2387875318527222,1.1965892314910889,1.1637331247329712,1.1412701606750488,1.0890774726867676,1.0386087894439697,1.0117285251617432,1.0089073181152344,0.9959796667098999,0.9893834590911865,0.9792840480804443,0.9792581796646118,0.9689310789108276,0.9582399129867554,0.9495832324028015,0.9436525702476501,0.9437747597694397,0.9328371286392212,0.9280199408531189,0.9115265011787415,0.893160879611969,0.8774384260177612,0.876193642616272,0.8648412227630615,0.8640478253364563,0.8540765643119812,0.8591275215148926],"val_accuracy":[0.5527999997138977,0.6068999767303467,0.5992000102996826,0.5916000008583069,0.5730000138282776,0.5716999769210815,0.616100013256073,0.6531999707221985,0.6678000092506409,0.6675999760627747,0.6735000014305115,0.6741999983787537,0.6815999746322632,0.6826000213623047,0.6869000196456909,0.6897000074386597,0.6901000142097473,0.6991000175476074,0.6980999708175659,0.6998000144958496,0.7070000171661377,0.7106999754905701,0.7317000031471252,0.7434999942779541,0.7457000017166138,0.7376999855041504,0.7434999942779541,0.7511000037193298,0.7437000274658203,0.7494000196456909],"val_auc":[0.9180755019187927,0.9411988854408264,0.9461268782615662,0.947458028793335,0.9497538805007935,0.950688898563385,0.9542670845985413,0.9613681435585022,0.9639911651611328,0.9638422727584839,0.9647204875946045,0.9642688035964966,0.9651238322257996,0.9650352597236633,0.9663888216018677,0.9670366644859314,0.9669680595397949,0.9679372906684875,0.967607855796814,0.9678152203559875,0.9685150384902954,0.9692911505699158,0.9717555046081543,0.9734832644462585,0.9738036394119263,0.9734146595001221,0.9738546013832092,0.9741345643997192,0.9738247394561768,0.9739405512809753],"val_loss":[1.443847894668579,1.200619101524353,1.0947198867797852,1.0495644807815552,1.0161614418029785,0.986777126789093,0.9562943577766418,0.8801632523536682,0.8437231183052063,0.8347904086112976,0.8227156400680542,0.8209187388420105,0.8125147223472595,0.8156429529190063,0.8004682660102844,0.7913236021995544,0.7930118441581726,0.7781496644020081,0.7816969752311707,0.7788857221603394,0.7738956212997437,0.767845869064331,0.7407683730125427,0.7175253629684448,0.7105114459991455,0.7110053896903992,0.7034180760383606,0.6980136632919312,0.6997342109680176,0.6996778845787048]},"best_epoch":28,"best_val_accuracy":0.7511000037193298,"val_accuracy_at_lab_epochs":0.5730000138282776,"test_accuracy_final":0.7440999746322632,"test_auc_final":0.9729434847831726},"mlp":{"label":"MLP 256-128","history":{"accuracy":[0.786080002784729,0.8487799763679504,0.8611599802970886,0.8714200258255005,0.8766800165176392,0.8839799761772156,0.887499988079071,0.889680027961731,0.8955199718475342,0.895579993724823,0.8972399830818176,0.90065997838974,0.9025200009346008,0.9055399894714355,0.9058600068092346,0.9082199931144714,0.9088199734687805,0.9110400080680847,0.9133599996566772,0.9148799777030945,0.9147800207138062,0.9163600206375122,0.9175800085067749,0.9207199811935425,0.9206799864768982,0.9226999878883362,0.9230200052261353,0.922819972038269,0.9243999719619751,0.925320029258728],"auc":[0.9790527820587158,0.9889330267906189,0.99064701795578,0.9917453527450562,0.9924846887588501,0.9929306507110596,0.9935086369514465,0.9939124584197998,0.994389533996582,0.9946322441101074,0.9947487711906433,0.994991660118103,0.9951674938201904,0.9955434799194336,0.9956409931182861,0.9958335161209106,0.9957807064056396,0.9960417747497559,0.9961013197898865,0.9963871836662292,0.9963312149047852,0.9964573383331299,0.9964497089385986,0.996807336807251,0.99672931432724,0.9968600869178772,0.9970609545707703,0.9970260858535767,0.9972096681594849,0.9972443580627441],"loss":[0.5991331338882446,0.41704604029655457,0.3769722282886505,0.3516290485858917,0.3324677646160126,0.3172946572303772,0.3051423728466034,0.2965210974216461,0.2841658890247345,0.2767176032066345,0.2736550569534302,0.2672901749610901,0.259961873292923,0.2522015869617462,0.24793609976768494,0.2422545850276947,0.2403811365365982,0.2326834797859192,0.22949905693531036,0.22150714695453644,0.22430549561977386,0.21756139397621155,0.21573951840400696,0.20878615975379944,0.20625260472297668,0.20282550156116486,0.19971288740634918,0.20018558204174042,0.19516052305698395,0.1929786503314972],"val_accuracy":[0.8457000255584717,0.8587999939918518,0.8694999814033508,0.8772000074386597,0.8815000057220459,0.8819000124931335,0.8855000138282776,0.8824999928474426,0.883400022983551,0.888700008392334,0.8828999996185303,0.8895999789237976,0.8916000127792358,0.8909000158309937,0.8901000022888184,0.8956000208854675,0.895799994468689,0.8920000195503235,0.8968999981880188,0.8938000202178955,0.8932999968528748,0.891700029373169,0.8984000086784363,0.8944000005722046,0.8973000049591064,0.8953999876976013,0.8967000246047974,0.8970000147819519,0.8984000086784363,0.894599974155426],"val_auc":[0.9886335134506226,0.9900198578834534,0.9909766316413879,0.99210125207901,0.9923624992370605,0.9920654296875,0.9923155307769775,0.9923931360244751,0.9922793507575989,0.9932604432106018,0.9922817349433899,0.99248868227005,0.9930424690246582,0.9927806258201599,0.9923803806304932,0.9930934309959412,0.9931225180625916,0.9925059080123901,0.9924882054328918,0.9923638105392456,0.9922833442687988,0.9922323822975159,0.9927251935005188,0.9924936890602112,0.9920434951782227,0.9922361373901367,0.990755558013916,0.9916927218437195,0.9919495582580566,0.9911869168281555],"val_loss":[0.42386141419410706,0.38395199179649353,0.3582955002784729,0.3383537232875824,0.32764843106269836,0.33072134852409363,0.32206302881240845,0.3218478262424469,0.32277512550354004,0.30573928356170654,0.32370826601982117,0.30931350588798523,0.302787184715271,0.3111083209514618,0.30962052941322327,0.2976962625980377,0.2973385155200958,0.303045392036438,0.30282533168792725,0.3044776916503906,0.3047288656234741,0.3047741949558258,0.29482999444007874,0.3062717914581299,0.30614984035491943,0.3032856583595276,0.3193298578262329,0.3140711784362793,0.3074566125869751,0.3186747431755066]},"best_epoch":23,"best_val_accuracy":0.8984000086784363,"val_accuracy_at_lab_epochs":0.8815000057220459,"test_accuracy_final":0.8902999758720398,"test_auc_final":0.9895506501197815},"cnn_tuned":{"label":"Model B \u00b7 CNN, tuned L2","history":{"accuracy":[0.7493799924850464,0.8148599863052368,0.8325799703598022,0.8400400280952454,0.850600004196167,0.8516799807548523,0.8551599979400635,0.858780026435852,0.8610600233078003,0.8639400005340576,0.8654400110244751,0.8673400282859802,0.8665599822998047,0.8665400147438049,0.8675600290298462,0.8698400259017944,0.8708800077438354,0.8723199963569641,0.872160017490387,0.8722599744796753,0.8724799752235413,0.8755199909210205,0.8730199933052063,0.8748599886894226,0.8734800219535828,0.8762800097465515,0.8750799894332886,0.8773199915885925,0.8758400082588196,0.8756999969482422],"auc":[0.9723021984100342,0.9844397902488708,0.9869033098220825,0.9882494807243347,0.9891965389251709,0.9895964860916138,0.9900215268135071,0.9900491833686829,0.9904405474662781,0.9908114075660706,0.9912437796592712,0.9911577701568604,0.9912968873977661,0.9912744760513306,0.9912468791007996,0.9915585517883301,0.9915270209312439,0.9920247793197632,0.9918050169944763,0.9917920231819153,0.9916625618934631,0.9919744729995728,0.9918231964111328,0.9918519258499146,0.9918861389160156,0.9921398758888245,0.9919288754463196,0.9921898245811462,0.9921435713768005,0.9922900795936584],"loss":[0.860996663570404,0.6415258049964905,0.5785379409790039,0.549115002155304,0.5260987877845764,0.5182995200157166,0.5067713856697083,0.5042784214019775,0.49669596552848816,0.4880179762840271,0.48204275965690613,0.47893765568733215,0.4755237400531769,0.47505640983581543,0.4757862389087677,0.46847137808799744,0.4682183265686035,0.4591803550720215,0.46153101325035095,0.46056878566741943,0.45965448021888733,0.45447075366973877,0.4570319950580597,0.45528870820999146,0.45453453063964844,0.4487021863460541,0.4517625868320465,0.4463525712490082,0.4456253945827484,0.4464181959629059],"val_accuracy":[0.6399999856948853,0.7759000062942505,0.8202999830245972,0.8748000264167786,0.8827000260353088,0.8652999997138977,0.8440999984741211,0.864799976348877,0.870199978351593,0.8507000207901001,0.8568000197410583,0.8769999742507935,0.8589000105857849,0.8618000149726868,0.8539999723434448,0.8578000068664551,0.8086000084877014,0.880299985408783,0.866599977016449,0.8695999979972839,0.8894000053405762,0.8896999955177307,0.8810999989509583,0.8866999745368958,0.882099986076355,0.881600022315979,0.8755999803543091,0.8503000140190125,0.8580999970436096,0.8352000117301941],"val_auc":[0.9389450550079346,0.9821495413780212,0.9862940311431885,0.9926378726959229,0.9931542277336121,0.9913625121116638,0.9882552027702332,0.9903903007507324,0.9907759428024292,0.9895151257514954,0.9887527227401733,0.9917134046554565,0.9871497750282288,0.9898617267608643,0.9887915849685669,0.9883264303207397,0.9822325110435486,0.9925838708877563,0.9904741048812866,0.9902055263519287,0.9937667846679688,0.9915675520896912,0.9912298321723938,0.992319643497467,0.992591917514801,0.9912665486335754,0.990952730178833,0.9874387979507446,0.9902571439743042,0.9866178035736084],"val_loss":[1.4037597179412842,0.6870295405387878,0.5805240869522095,0.4510035216808319,0.43423280119895935,0.47812920808792114,0.5328261256217957,0.48005151748657227,0.47803232073783875,0.4998585879802704,0.5112685561180115,0.4522823691368103,0.5227905511856079,0.49527397751808167,0.5124698281288147,0.520027756690979,0.6416271328926086,0.438733845949173,0.4815870225429535,0.4745613634586334,0.41788429021835327,0.4296410083770752,0.4449625611305237,0.42918574810028076,0.43373340368270874,0.4387396574020386,0.45782339572906494,0.5355625748634338,0.48724448680877686,0.5464423894882202]},"best_epoch":22,"best_val_accuracy":0.8896999955177307,"val_accuracy_at_lab_epochs":0.8827000260353088,"test_accuracy_final":0.8277000188827515,"test_auc_final":0.9854384064674377},"cnn_noaug":{"label":"CNN, no augmentation","history":{"accuracy":[0.8542400002479553,0.9014599919319153,0.914080023765564,0.9185000061988831,0.9291999936103821,0.9312800168991089,0.9360799789428711,0.9402199983596802,0.9410399794578552,0.9433799982070923,0.9461399912834167,0.9483199715614319,0.950659990310669,0.9527000188827515,0.9517599940299988,0.9556199908256531,0.9548599720001221,0.9566199779510498,0.9590799808502197,0.9596400260925293,0.9601200222969055,0.9597399830818176,0.961899995803833,0.963100016117096,0.9635599851608276,0.9639599919319153,0.9652799963951111,0.9666200280189514,0.9647600054740906,0.9662399888038635],"auc":[0.9885233044624329,0.9946421980857849,0.9959142804145813,0.9962804317474365,0.9970962405204773,0.9972974061965942,0.9976652264595032,0.9978122115135193,0.9980785846710205,0.9981761574745178,0.9983075261116028,0.9984691143035889,0.9986557364463806,0.9987087845802307,0.9985820651054382,0.9988272786140442,0.9987679123878479,0.9987418055534363,0.9988061785697937,0.9989250302314758,0.9989836812019348,0.9989084601402283,0.9991868734359741,0.9990949630737305,0.999074399471283,0.9991300106048584,0.9990928173065186,0.9992064237594604,0.9991843104362488,0.9990553855895996],"loss":[0.5246478915214539,0.36145487427711487,0.3189994990825653,0.305850625038147,0.279925137758255,0.2737109363079071,0.26349785923957825,0.2573666274547577,0.2522096335887909,0.2517486810684204,0.24578812718391418,0.24180713295936584,0.23947115242481232,0.23581798374652863,0.23876798152923584,0.23245468735694885,0.23339982330799103,0.2318589687347412,0.22765856981277466,0.22669561207294464,0.2247009426355362,0.22836290299892426,0.22134071588516235,0.21975046396255493,0.2207827866077423,0.21881411969661713,0.21735507249832153,0.21330398321151733,0.21753180027008057,0.21504080295562744],"val_accuracy":[0.6571999788284302,0.902999997138977,0.8871999979019165,0.9064000248908997,0.8955000042915344,0.9165999889373779,0.8880000114440918,0.9020000100135803,0.9196000099182129,0.9161999821662903,0.9093999862670898,0.9172000288963318,0.9139999747276306,0.9043999910354614,0.9106000065803528,0.916100025177002,0.913100004196167,0.9093999862670898,0.9179999828338623,0.8974000215530396,0.911899983882904,0.9204000234603882,0.8999999761581421,0.9172000288963318,0.9193999767303467,0.9053000211715698,0.9217000007629395,0.9049999713897705,0.9020000100135803,0.9042999744415283],"val_auc":[0.904675304889679,0.9954017996788025,0.9923401474952698,0.9950603246688843,0.9928627014160156,0.9952496290206909,0.9916955828666687,0.9934873580932617,0.9950613975524902,0.9933789968490601,0.991642415523529,0.9934995770454407,0.9934089779853821,0.9904561638832092,0.9901275634765625,0.991885244846344,0.9927911162376404,0.9905139207839966,0.9913480877876282,0.9882298111915588,0.990722119808197,0.9921190142631531,0.9874764084815979,0.990561306476593,0.9910599589347839,0.9888301491737366,0.991079568862915,0.9890756011009216,0.9875871539115906,0.9873266220092773],"val_loss":[1.3953558206558228,0.36095359921455383,0.39354464411735535,0.3387935161590576,0.3870423436164856,0.32492125034332275,0.4092453420162201,0.3736724555492401,0.3330605924129486,0.3584309220314026,0.397294282913208,0.36417916417121887,0.3815065622329712,0.42152372002601624,0.4164253771305084,0.3952677547931671,0.39231544733047485,0.4172622561454773,0.3985477685928345,0.4768688976764679,0.42371928691864014,0.3949997127056122,0.48288437724113464,0.4182785749435425,0.4107525050640106,0.4553270936012268,0.4017927348613739,0.4602307677268982,0.4821092188358307,0.49496912956237793]},"best_epoch":27,"best_val_accuracy":0.9217000007629395,"val_accuracy_at_lab_epochs":0.8955000042915344,"test_accuracy_final":0.8996999859809875,"test_auc_final":0.9849156141281128}},"notebook":{"cv":{"dense":{"accuracy":[0.6139,0.6363,0.6296],"auc":[0.951,0.9493,0.9535]},"cnn":{"accuracy":[0.8594,0.8708,0.8455],"auc":[0.9908,0.9915,0.9884]}},"l2_search":[{"l2":1.0765e-05,"mean_accuracy":0.8649},{"l2":0.00035,"mean_accuracy":0.8597},{"l2":2.1e-05,"mean_accuracy":0.8574},{"l2":0.000981,"mean_accuracy":0.8527},{"l2":0.000624,"mean_accuracy":0.8482}],"test":{"dense":{"accuracy":0.7037,"auc_macro_ovr":0.9556},"cnn":{"accuracy":0.8579,"auc_macro_ovr":0.9885},"cnn_tuned":{"accuracy":0.859,"auc_macro_ovr":0.9879}},"clip_zero_shot_accuracy":0.6147}},"eda":{"n_train":60000,"n_test":10000,"image_shape":[28,28],"train_counts":{"T-shirt/top":6000,"Trouser":6000,"Pullover":6000,"Dress":6000,"Coat":6000,"Sandal":6000,"Shirt":6000,"Sneaker":6000,"Bag":6000,"Ankle boot":6000},"test_counts":{"T-shirt/top":1000,"Trouser":1000,"Pullover":1000,"Dress":1000,"Coat":1000,"Sandal":1000,"Shirt":1000,"Sneaker":1000,"Bag":1000,"Ankle boot":1000},"majority_baseline_accuracy":0.1,"pixel_mean":72.94035223214286,"pixel_std":90.02118235130526,"share_zero_pixels":0.5020514030612245,"most_similar_class_means":[{"a":"Coat","b":"Shirt","cosine":0.9873675369049928},{"a":"Pullover","b":"Coat","cosine":0.984068994952652},{"a":"Pullover","b":"Shirt","cosine":0.9831535658156062},{"a":"T-shirt/top","b":"Shirt","cosine":0.9488640945566629},{"a":"Sandal","b":"Ankle boot","cosine":0.9269153860982207},{"a":"Trouser","b":"Dress","cosine":0.9247941420867971}],"least_similar_class_means":[{"a":"Dress","b":"Sneaker","cosine":0.5171019918463136},{"a":"Trouser","b":"Sandal","cosine":0.47056917524935843},{"a":"Trouser","b":"Sneaker","cosine":0.440382468708229}]},"clip":{"model":"openai/clip-vit-base-patch32","n_test":10000,"variants":{"lab":{"label":"Lab prompt, raw images","template":"A photo of a {}","invert":false,"accuracy":0.6147,"auc_macro_ovr":0.9352822222222222,"per_class":{"T-shirt/top":{"auc":0.9525057777777778,"precision":0.8352272727272727,"recall":0.588,"f1":0.6901408450704225,"support":1000},"Trouser":{"auc":0.9966561111111111,"precision":0.9099804305283757,"recall":0.93,"f1":0.9198813056379822,"support":1000},"Pullover":{"auc":0.9338701111111111,"precision":0.28755236385397964,"recall":0.961,"f1":0.4426531552280055,"support":1000},"Dress":{"auc":0.9655528888888888,"precision":0.7603626943005182,"recall":0.587,"f1":0.662528216704289,"support":1000},"Coat":{"auc":0.8032922222222222,"precision":0.45695364238410596,"recall":0.069,"f1":0.11989574283231973,"support":1000},"Sandal":{"auc":0.9710477777777777,"precision":0.7680608365019012,"recall":0.404,"f1":0.5294888597640891,"support":1000},"Shirt":{"auc":0.7626306666666666,"precision":0.6744186046511628,"recall":0.029,"f1":0.05560882070949185,"support":1000},"Sneaker":{"auc":0.9896561111111111,"precision":0.6730225988700564,"recall":0.953,"f1":0.7889072847682119,"support":1000},"Bag":{"auc":0.9947803333333335,"precision":0.9024390243902439,"recall":0.851,"f1":0.8759650025733402,"support":1000},"Ankle boot":{"auc":0.9828302222222222,"precision":0.7169287696577243,"recall":0.775,"f1":0.7448342143200385,"support":1000}},"confusion_matrix":[[588,5,288,79,1,6,13,0,19,1],[0,930,27,9,0,18,0,0,1,15],[6,1,961,3,3,4,0,0,22,0],[16,31,279,587,33,35,1,0,12,6],[2,3,883,19,69,3,0,0,21,0],[0,35,48,0,1,404,0,239,1,272],[92,7,729,75,44,7,29,0,16,1],[0,0,1,0,0,37,0,953,0,9],[0,9,125,0,0,11,0,2,851,2],[0,1,1,0,0,1,0,222,0,775]],"top_confusions":[{"true":"Coat","predicted":"Pullover","count":883,"share_of_true":0.883},{"true":"Shirt","predicted":"Pullover","count":729,"share_of_true":0.729},{"true":"T-shirt/top","predicted":"Pullover","count":288,"share_of_true":0.288},{"true":"Dress","predicted":"Pullover","count":279,"share_of_true":0.279},{"true":"Sandal","predicted":"Ankle boot","count":272,"share_of_true":0.272},{"true":"Sandal","predicted":"Sneaker","count":239,"share_of_true":0.239},{"true":"Ankle boot","predicted":"Sneaker","count":222,"share_of_true":0.222},{"true":"Bag","predicted":"Pullover","count":125,"share_of_true":0.125}]},"lab_inverted":{"label":"Lab prompt, inverted images","template":"A photo of a {}","invert":true,"accuracy":0.6928,"auc_macro_ovr":0.9594023111111113,"per_class":{"T-shirt/top":{"auc":0.9620152222222222,"precision":0.8223760092272203,"recall":0.713,"f1":0.7637921799678629,"support":1000},"Trouser":{"auc":0.9983872222222223,"precision":0.8628318584070797,"recall":0.975,"f1":0.9154929577464789,"support":1000},"Pullover":{"auc":0.9548372222222223,"precision":0.375487900078064,"recall":0.962,"f1":0.5401459854014599,"support":1000},"Dress":{"auc":0.9720608888888889,"precision":0.7421236872812136,"recall":0.636,"f1":0.6849757673667205,"support":1000},"Coat":{"auc":0.8974764444444444,"precision":0.6032719836400818,"recall":0.295,"f1":0.3962390866353257,"support":1000},"Sandal":{"auc":0.978157888888889,"precision":0.7819354838709678,"recall":0.606,"f1":0.6828169014084507,"support":1000},"Shirt":{"auc":0.8462174444444445,"precision":0.8833333333333333,"recall":0.053,"f1":0.1,"support":1000},"Sneaker":{"auc":0.9936001111111112,"precision":0.8844114528101803,"recall":0.834,"f1":0.8584662892434379,"support":1000},"Bag":{"auc":0.9962936666666666,"precision":0.9164118246687054,"recall":0.899,"f1":0.9076224129227662,"support":1000},"Ankle boot":{"auc":0.994977,"precision":0.7148203592814372,"recall":0.955,"f1":0.8176369863013698,"support":1000}},"confusion_matrix":[[713,8,140,110,3,3,7,0,16,0],[0,975,12,7,1,2,0,0,1,2],[8,1,962,4,7,0,0,0,17,1],[11,88,100,636,124,22,0,0,11,8],[0,4,680,4,295,3,0,0,14,0],[0,19,6,0,0,606,0,67,0,302],[135,16,617,95,59,1,53,0,23,1],[0,0,0,0,0,101,0,834,0,65],[0,19,45,1,0,34,0,0,899,2],[0,0,0,0,0,3,0,42,0,955]],"top_confusions":[{"true":"Coat","predicted":"Pullover","count":680,"share_of_true":0.68},{"true":"Shirt","predicted":"Pullover","count":617,"share_of_true":0.617},{"true":"Sandal","predicted":"Ankle boot","count":302,"share_of_true":0.302},{"true":"T-shirt/top","predicted":"Pullover","count":140,"share_of_true":0.14},{"true":"Shirt","predicted":"T-shirt/top","count":135,"share_of_true":0.135},{"true":"Dress","predicted":"Coat","count":124,"share_of_true":0.124},{"true":"T-shirt/top","predicted":"Dress","count":110,"share_of_true":0.11},{"true":"Sneaker","predicted":"Sandal","count":101,"share_of_true":0.101}]},"clothing":{"label":"Clothing prompt, raw images","template":"a low-resolution grayscale photo of a {}, a type of clothing or footwear","invert":false,"accuracy":0.6601,"auc_macro_ovr":0.9401211555555555,"per_class":{"T-shirt/top":{"auc":0.9268106666666666,"precision":0.7662037037037037,"recall":0.662,"f1":0.7103004291845494,"support":1000},"Trouser":{"auc":0.995163888888889,"precision":0.9949811794228356,"recall":0.793,"f1":0.8825820812465219,"support":1000},"Pullover":{"auc":0.9202662222222221,"precision":0.5090152565880721,"recall":0.734,"f1":0.6011466011466011,"support":1000},"Dress":{"auc":0.9618473333333333,"precision":0.7168894289185905,"recall":0.59,"f1":0.6472846955567746,"support":1000},"Coat":{"auc":0.8947979999999999,"precision":0.5223613595706619,"recall":0.292,"f1":0.37459910198845414,"support":1000},"Sandal":{"auc":0.949577,"precision":0.6436507936507937,"recall":0.811,"f1":0.7176991150442478,"support":1000},"Shirt":{"auc":0.7994152222222222,"precision":0.5276872964169381,"recall":0.162,"f1":0.24789594491201225,"support":1000},"Sneaker":{"auc":0.9841823333333334,"precision":0.7590361445783133,"recall":0.819,"f1":0.7878787878787878,"support":1000},"Bag":{"auc":0.9849308888888888,"precision":0.4794388001935172,"recall":0.991,"f1":0.6462341049885882,"support":1000},"Ankle boot":{"auc":0.9842200000000001,"precision":0.9314214463840399,"recall":0.747,"f1":0.8290788013318535,"support":1000}},"confusion_matrix":[[662,0,19,71,1,11,85,0,151,0],[4,793,0,52,9,110,0,0,30,2],[43,0,734,11,19,4,12,0,177,0],[31,2,7,590,71,74,14,0,211,0],[4,1,429,36,292,6,26,0,206,0],[1,0,0,1,0,811,8,50,79,50],[119,1,253,62,167,18,162,0,218,0],[0,0,0,0,0,177,0,819,1,3],[0,0,0,0,0,9,0,0,991,0],[0,0,0,0,0,40,0,210,3,747]],"top_confusions":[{"true":"Coat","predicted":"Pullover","count":429,"share_of_true":0.429},{"true":"Shirt","predicted":"Pullover","count":253,"share_of_true":0.253},{"true":"Shirt","predicted":"Bag","count":218,"share_of_true":0.218},{"true":"Dress","predicted":"Bag","count":211,"share_of_true":0.211},{"true":"Ankle boot","predicted":"Sneaker","count":210,"share_of_true":0.21},{"true":"Coat","predicted":"Bag","count":206,"share_of_true":0.206},{"true":"Sneaker","predicted":"Sandal","count":177,"share_of_true":0.177},{"true":"Pullover","predicted":"Bag","count":177,"share_of_true":0.177}]},"clothing_inverted":{"label":"Clothing prompt, inverted images","template":"a low-resolution grayscale photo of a {}, a type of clothing or footwear","invert":true,"accuracy":0.7247,"auc_macro_ovr":0.9565908055555556,"per_class":{"T-shirt/top":{"auc":0.9366548888888889,"precision":0.7467532467532467,"recall":0.69,"f1":0.7172557172557172,"support":1000},"Trouser":{"auc":0.996935888888889,"precision":0.9977973568281938,"recall":0.906,"f1":0.949685534591195,"support":1000},"Pullover":{"auc":0.944214,"precision":0.6023102310231023,"recall":0.73,"f1":0.6600361663652803,"support":1000},"Dress":{"auc":0.9682343333333333,"precision":0.759860788863109,"recall":0.655,"f1":0.7035445757250268,"support":1000},"Coat":{"auc":0.9305244444444444,"precision":0.6395631067961165,"recall":0.527,"f1":0.5778508771929824,"support":1000},"Sandal":{"auc":0.9723682222222222,"precision":0.6553222302679218,"recall":0.905,"f1":0.7601847963040739,"support":1000},"Shirt":{"auc":0.8416650555555555,"precision":0.6703539823008849,"recall":0.303,"f1":0.41735537190082644,"support":1000},"Sneaker":{"auc":0.9910194444444446,"precision":0.8872077028885832,"recall":0.645,"f1":0.7469600463231036,"support":1000},"Bag":{"auc":0.9907753333333333,"precision":0.5643961076130509,"recall":0.986,"f1":0.7178740444120859,"support":1000},"Ankle boot":{"auc":0.9935164444444444,"precision":0.9345794392523364,"recall":0.9,"f1":0.9169638308711157,"support":1000}},"confusion_matrix":[[690,0,8,81,7,5,84,0,125,0],[1,906,1,28,7,33,0,0,23,1],[86,0,730,9,26,1,24,0,124,0],[12,0,5,655,133,45,5,0,144,1],[4,1,292,7,527,3,36,0,130,0],[0,0,0,4,0,905,0,14,32,45],[131,1,176,78,124,7,303,0,180,0],[0,0,0,0,0,337,0,645,2,16],[0,0,0,0,0,14,0,0,986,0],[0,0,0,0,0,31,0,68,1,900]],"top_confusions":[{"true":"Sneaker","predicted":"Sandal","count":337,"share_of_true":0.337},{"true":"Coat","predicted":"Pullover","count":292,"share_of_true":0.292},{"true":"Shirt","predicted":"Bag","count":180,"share_of_true":0.18},{"true":"Shirt","predicted":"Pullover","count":176,"share_of_true":0.176},{"true":"Dress","predicted":"Bag","count":144,"share_of_true":0.144},{"true":"Dress","predicted":"Coat","count":133,"share_of_true":0.133},{"true":"Shirt","predicted":"T-shirt/top","count":131,"share_of_true":0.131},{"true":"Coat","predicted":"Bag","count":130,"share_of_true":0.13}]}},"notebook_accuracy":0.6147}}</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById("report-data").textContent);
+  const R = D.results;
+  const $ = (id) => document.getElementById(id);
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const config = { displayModeBar: false, responsive: true };
+  const CLASSES = Object.keys(R.test.cnn_tuned.per_class);
+  const colorOf = (key) => key.startsWith("cnn") ? css("--series-cnn") : key === "dense" ? css("--series-dense") : key === "mlp" ? css("--series-mlp") : css("--series-muted");
+  const pct = (v, n = 1) => (100 * v).toFixed(n) + "%";
+
+  function baseLayout(extra = {}) {
+    const text = css("--text-primary"), muted = css("--text-secondary"), grid = css("--grid");
+    const axis = { gridcolor: grid, zerolinecolor: grid, linecolor: grid, tickfont: { color: muted, size: 12 },
+                   title: { font: { color: muted, size: 12 } }, automargin: true };
+    return Object.assign({
+      paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+      font: { family: getComputedStyle(document.body).fontFamily, color: text, size: 13 },
+      margin: { l: 8, r: 12, t: 8, b: 8 },
+      hoverlabel: { bgcolor: css("--surface-1"), bordercolor: grid, font: { color: text } },
+      xaxis: { ...axis }, yaxis: { ...axis },
+      legend: { orientation: "h", y: 1.08, x: 0, font: { color: muted } },
+      showlegend: false,
+    }, extra);
+  }
+  const axTitle = (text) => ({ text, font: { color: css("--text-secondary"), size: 12 } });
+
+  // ---- CV dot plot ----------------------------------------------------------
+  function drawCV() {
+    const keys = Object.keys(R.cv).sort((a, b) => R.cv[a].accuracy.mean - R.cv[b].accuracy.mean);
+    const label = (k) => R.cv[k].label + (R.cv[k].extension ? " (ext.)" : "");
+    const traces = [];
+    keys.forEach((k) => {
+      const a = R.cv[k].accuracy;
+      traces.push({ type: "scatter", mode: "markers", x: a.values, y: a.values.map(() => label(k)),
+        marker: { color: colorOf(k), size: 11, line: { color: css("--surface-1"), width: 2 } },
+        customdata: a.values.map((_, i) => i + 1),
+        hovertemplate: `<b>${label(k)}</b><br>fold %{customdata}: %{x:.4f}<extra></extra>` });
+      traces.push({ type: "scatter", mode: "markers", x: [a.mean], y: [label(k)],
+        marker: { symbol: "line-ns", size: 26, line: { color: css("--text-primary"), width: 3 } },
+        hovertemplate: `<b>${label(k)}</b><br>mean ${a.mean.toFixed(4)} ± ${a.std.toFixed(4)}<extra></extra>` });
+    });
+    Plotly.react($("chart-cv"), traces, baseLayout({
+      xaxis: { ...baseLayout().xaxis, title: axTitle("validation accuracy"), tickformat: ".0%" },
+      yaxis: { ...baseLayout().yaxis, categoryorder: "array", categoryarray: keys.map(label) },
+    }), config);
+  }
+
+  // ---- L2 search --------------------------------------------------------------
+  function drawL2() {
+    const c = [...R.l2_search.candidates].sort((a, b) => a.l2 - b.l2);
+    const def = R.cv.cnn.accuracy;
+    const xs = c.map(v => v.l2);
+    Plotly.react($("chart-l2"), [
+      { type: "scatter", mode: "lines+markers", x: xs, y: c.map(v => v.accuracy.mean),
+        error_y: { type: "data", array: c.map(v => v.accuracy.std), color: css("--series-cnn"), thickness: 1.5, width: 4 },
+        line: { color: css("--series-cnn"), width: 2 }, marker: { size: 10, color: css("--series-cnn"), line: { color: css("--surface-1"), width: 2 } },
+        customdata: c.map(v => [v.accuracy.std, v.auc.mean]),
+        hovertemplate: "L2 %{x:.2e}<br>CV accuracy %{y:.4f} ± %{customdata[0]:.4f}<br>CV AUC %{customdata[1]:.4f}<extra></extra>" },
+    ], baseLayout({
+      xaxis: { ...baseLayout().xaxis, type: "log", title: axTitle("L2 strength (log scale)"), exponentformat: "power" },
+      yaxis: { ...baseLayout().yaxis, title: axTitle("mean CV accuracy ± 1 SD"), tickformat: ".1%" },
+      shapes: [
+        { type: "rect", xref: "paper", x0: 0, x1: 1, y0: def.mean - def.std, y1: def.mean + def.std, fillcolor: css("--grid"), line: { width: 0 }, layer: "below" },
+        { type: "line", xref: "paper", x0: 0, x1: 1, y0: def.mean, y1: def.mean, line: { color: css("--series-muted"), width: 1, dash: "dash" } },
+      ],
+      annotations: [{ xref: "paper", x: 0, y: def.mean + def.std, yanchor: "bottom", xanchor: "left", showarrow: false,
+        text: `default L2 ${R.l2_search.default_l2.toExponential(0)}: ${def.mean.toFixed(3)} ± ${def.std.toFixed(3)}`, font: { size: 11, color: css("--text-secondary") } }],
+    }), config);
+  }
+
+  // ---- test accuracy ------------------------------------------------------------
+  function drawTest() {
+    const keys = Object.keys(R.test).sort((a, b) => R.test[a].accuracy - R.test[b].accuracy);
+    const label = (k) => R.test[k].label + (R.test[k].extension ? " (ext.)" : "");
+    const traces = [];
+    keys.forEach((k) => {
+      const s = R.seed_repeats[k];
+      if (s && s.values.length > 1) traces.push({ type: "scatter", mode: "markers", x: s.values, y: s.values.map(() => label(k)),
+        marker: { color: css("--series-muted"), size: 7 }, hovertemplate: `<b>${label(k)}</b><br>other seed: %{x:.4f}<extra></extra>` });
+      const nb = R.notebook.test[k];
+      if (nb) traces.push({ type: "scatter", mode: "markers", x: [nb.accuracy], y: [label(k)],
+        marker: { color: "rgba(0,0,0,0)", size: 16, line: { color: css("--text-primary"), width: 2 } },
+        hovertemplate: `<b>${label(k)}</b><br>original notebook: %{x:.4f}<extra></extra>` });
+      traces.push({ type: "scatter", mode: "markers+text", x: [R.test[k].accuracy], y: [label(k)],
+        text: [R.test[k].accuracy.toFixed(3)], textposition: "top center", textfont: { size: 11, color: css("--text-primary") },
+        marker: { color: colorOf(k), size: 13, line: { color: css("--surface-1"), width: 2 } },
+        hovertemplate: `<b>${label(k)}</b><br>test accuracy %{x:.4f}<br>macro AUC ${R.test[k].auc_macro_ovr.toFixed(4)}<extra></extra>` });
+    });
+    Plotly.react($("chart-test"), traces, baseLayout({
+      xaxis: { ...baseLayout().xaxis, title: axTitle("test accuracy"), tickformat: ".0%" },
+      yaxis: { ...baseLayout().yaxis, categoryorder: "array", categoryarray: keys.map(label) },
+    }), config);
+  }
+
+  // ---- learning curves ------------------------------------------------------------
+  function drawLong() {
+    if (!$("chart-long")) return;
+    const traces = Object.entries(R.long_training).map(([k, run]) => {
+      const va = run.history.val_accuracy;
+      return { type: "scatter", mode: "lines", name: run.label, x: va.map((_, i) => i + 1), y: va,
+        line: { color: colorOf(k), width: 2, dash: k === "cnn_noaug" ? "dash" : "solid" },
+        hovertemplate: `<b>${run.label}</b><br>epoch %{x}: %{y:.4f}<extra></extra>` };
+    });
+    const ends = Object.values(R.long_training).map(run => {
+      const va = run.history.val_accuracy;
+      return { x: va.length, y: va[va.length - 1], label: run.label };
+    }).sort((a, b) => a.y - b.y);
+    const allVa = Object.values(R.long_training).flatMap(run => run.history.val_accuracy);
+    const gap = 0.05 * (Math.max(...allVa) - Math.min(...allVa));  // keep end labels from overlapping
+    ends.forEach((e, i) => { e.ly = i === 0 ? e.y : Math.max(e.y, ends[i - 1].ly + gap); });
+    const annotations = ends.map(e => ({ x: e.x, y: e.ly, xanchor: "left", text: " " + e.label, showarrow: false,
+      font: { size: 11, color: css("--text-primary") } }));
+    Plotly.react($("chart-long"), traces, baseLayout({
+      margin: { l: 8, r: 190, t: 8, b: 8 },
+      xaxis: { ...baseLayout().xaxis, title: axTitle("epoch") },
+      yaxis: { ...baseLayout().yaxis, title: axTitle("validation accuracy"), tickformat: ".0%" },
+      shapes: [{ type: "line", x0: R.meta.epochs, x1: R.meta.epochs, yref: "paper", y0: 0, y1: 1, line: { color: css("--series-muted"), width: 1, dash: "dash" } }],
+      annotations,
+    }), config);
+  }
+
+  // ---- confusion matrix + F1 ----------------------------------------------------------
+  let cmKey = "cnn_tuned";
+  function buildControls() {
+    const wrap = $("cm-controls"); wrap.innerHTML = "";
+    Object.keys(R.test).forEach((k) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = R.test[k].label;
+      b.setAttribute("aria-pressed", String(k === cmKey));
+      b.onclick = () => { cmKey = k; buildControls(); drawCM(); };
+      wrap.appendChild(b);
+    });
+  }
+  function drawCM() {
+    const cm = R.test[cmKey].confusion_matrix;
+    const share = cm.map(row => { const s = row.reduce((a, b) => a + b, 0) || 1; return row.map(v => v / s); });
+    Plotly.react($("chart-cm"), [{ type: "heatmap", z: share, x: CLASSES, y: CLASSES, customdata: cm, zmin: 0, zmax: 1,
+      colorscale: [[0, css("--seq-0")], [0.15, css("--seq-1")], [0.6, css("--seq-2")], [1, css("--seq-3")]],
+      xgap: 2, ygap: 2, colorbar: { thickness: 10, tickformat: ".0%", tickfont: { color: css("--text-secondary") } },
+      hovertemplate: "true <b>%{y}</b> → predicted <b>%{x}</b><br>%{customdata} images (%{z:.1%})<extra></extra>" }],
+      baseLayout({ yaxis: { ...baseLayout().yaxis, autorange: "reversed", title: axTitle("true") },
+                   xaxis: { ...baseLayout().xaxis, tickangle: -45, title: axTitle("predicted") } }), config);
+  }
+  function drawF1() {
+    const order = [...CLASSES].sort((a, b) => R.test.cnn_tuned.per_class[a].f1 - R.test.cnn_tuned.per_class[b].f1);
+    const keys = ["dense", "mlp", "cnn_tuned"].filter(k => R.test[k]);
+    Plotly.react($("chart-f1"), keys.map(k => ({ type: "scatter", mode: "markers", name: R.test[k].label,
+      x: order.map(c => R.test[k].per_class[c].f1), y: order,
+      marker: { color: colorOf(k), size: 11, line: { color: css("--surface-1"), width: 2 } },
+      hovertemplate: `<b>${R.test[k].label}</b><br>%{y}: F1 %{x:.3f}<extra></extra>` })),
+      baseLayout({ showlegend: true, legend: { orientation: "h", y: -0.12, x: 0, font: { color: css("--text-secondary") } },
+        xaxis: { ...baseLayout().xaxis, title: axTitle("F1"), range: [0, 1.02] } }), config);
+  }
+
+  // ---- CLIP ---------------------------------------------------------------------
+  function drawClip() {
+    if (!D.clip || !$("chart-clip")) return;
+    const v = D.clip.variants;
+    const keys = Object.keys(v).sort((a, b) => v[a].accuracy - v[b].accuracy);
+    Plotly.react($("chart-clip"), [{ type: "bar", orientation: "h", x: keys.map(k => v[k].accuracy), y: keys.map(k => v[k].label),
+      marker: { color: keys.map(k => k === "lab" ? css("--series-muted") : css("--series-cnn")) },
+      text: keys.map(k => pct(v[k].accuracy)), textposition: "outside", cliponaxis: false, textfont: { color: css("--text-primary") },
+      customdata: keys.map(k => [v[k].template, v[k].invert ? "inverted" : "raw"]),
+      hovertemplate: "<b>%{y}</b><br>prompt: “%{customdata[0]}”<br>images: %{customdata[1]}<br>accuracy %{x:.1%}<extra></extra>" }],
+      baseLayout({ bargap: 0.4, xaxis: { ...baseLayout().xaxis, range: [0, 1], tickformat: ".0%", title: axTitle("zero-shot test accuracy") },
+        shapes: [{ type: "line", x0: 0.1, x1: 0.1, yref: "paper", y0: 0, y1: 1, line: { color: css("--series-muted"), width: 1, dash: "dash" } }] }), config);
+  }
+
+  function drawAll() { drawCV(); drawL2(); drawTest(); drawLong(); buildControls(); drawCM(); drawF1(); drawClip(); }
+
+  const root = document.documentElement;
+  const stored = localStorage.getItem("theme");
+  if (stored) root.dataset.theme = stored;
+  $("theme-toggle").onclick = () => {
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    localStorage.setItem("theme", root.dataset.theme);
+    drawAll();
+  };
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
+  drawAll();
+})();
+</script>
+</body>
+</html>
