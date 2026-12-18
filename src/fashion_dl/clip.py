@@ -59,9 +59,11 @@ def to_rgb(x: np.ndarray, invert: bool) -> np.ndarray:
 
 
 def load_model():  # pragma: no cover - needs the optional dependencies and a download
+    import torch
     from transformers import CLIPModel, CLIPProcessor
 
-    model = CLIPModel.from_pretrained(MODEL_ID).eval()
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = CLIPModel.from_pretrained(MODEL_ID).eval().to(device)
     return model, CLIPProcessor.from_pretrained(MODEL_ID)
 
 
@@ -73,16 +75,18 @@ def zero_shot_probs(
     from PIL import Image
 
     with torch.no_grad():
-        t_in = processor(text=texts, return_tensors="pt", padding=True)
+        dev = model.device
+        t_in = processor(text=texts, return_tensors="pt", padding=True).to(dev)
         text = _features(model.get_text_features(**t_in))
         text = text / text.norm(dim=-1, keepdim=True)
         out = []
         for i in range(0, len(images), batch_size):
             pil = [Image.fromarray(im) for im in images[i : i + batch_size]]
-            img = _features(model.get_image_features(**processor(images=pil, return_tensors="pt")))
+            px = processor(images=pil, return_tensors="pt").to(dev)
+            img = _features(model.get_image_features(**px))
             img = img / img.norm(dim=-1, keepdim=True)
             logits = model.logit_scale.exp() * img @ text.T
-            out.append(logits.softmax(dim=-1).numpy())
+            out.append(logits.softmax(dim=-1).cpu().numpy())
     return np.concatenate(out)
 
 
