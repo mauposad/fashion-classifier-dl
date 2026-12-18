@@ -105,6 +105,7 @@ def fit_and_score(
     tag: str,
     track_eval: bool = False,
     keep_probs: bool = False,
+    test_data: tuple[np.ndarray, np.ndarray] | None = None,
     on_model: Callable[[keras.Model], None] | None = None,
 ) -> tuple[dict, np.ndarray | None]:
     """Train ``spec`` on (x_train, y_train), score on (x_eval, y_eval).
@@ -113,6 +114,7 @@ def fit_and_score(
     eval set and the training time; with ``track_eval`` it also holds the per-epoch
     history (the eval set doubles as validation data, used for learning curves).
     ``probs`` are the eval-set class probabilities when ``keep_probs`` is set.
+    ``test_data``, if given, is scored too (``metrics["test"]``) without being trained on.
     """
     key = Cache.key(
         tag=tag,
@@ -124,6 +126,7 @@ def fit_and_score(
         n_train=len(x_train),
         n_eval=len(x_eval),
         track_eval=track_eval,
+        n_test=None if test_data is None else len(test_data[0]),
     )
     if (hit := cache.get(key)) is not None and (hit[1] is not None or not keep_probs):
         log.info("   %-28s %-16s cached  acc=%.4f", spec.label, tag, hit[0]["accuracy"])
@@ -144,6 +147,9 @@ def fit_and_score(
     metrics = {"accuracy": float(acc), "auc": float(auc), "loss": float(loss), "seconds": seconds}
     if track_eval:
         metrics["history"] = {k: [float(v) for v in vs] for k, vs in history.history.items()}
+    if test_data is not None:
+        t_loss, t_acc, t_auc = model.evaluate(*test_data, verbose=0)
+        metrics["test"] = {"accuracy": float(t_acc), "auc": float(t_auc), "loss": float(t_loss)}
     probs = model.predict(x_eval, verbose=0) if keep_probs else None
     if on_model is not None:
         on_model(model)

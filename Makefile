@@ -1,8 +1,17 @@
-.PHONY: install test lint format clean
+.PHONY: install pipeline ingest train quick test lint format clean
 
 install:          ## create .venv and install the package with dev extras
 	uv venv --python 3.12
 	uv pip install -e ".[dev]"
+
+pipeline:         ## run every stage (CPU: a few hours; fits are cached and resumable)
+	uv run --no-sync fashion-dl all
+
+ingest train:
+	uv run --no-sync fashion-dl $@
+
+quick:            ## 1-epoch smoke run of the whole pipeline on a small subsample
+	uv run --no-sync fashion-dl all --quick
 
 test:             ## run the test suite
 	uv run --no-sync pytest -q

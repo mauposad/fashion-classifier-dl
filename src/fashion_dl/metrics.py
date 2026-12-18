@@ -20,7 +20,7 @@ def classification_metrics(y_true: np.ndarray, probs: np.ndarray) -> dict:
     labels = list(range(N_CLASSES))
     onehot = np.eye(N_CLASSES)[y_true]
     precision, recall, f1, support = precision_recall_fscore_support(
-        y_true, y_pred, labels=labels, zero_division=0
+        y_true, y_pred, labels=labels, average=None, zero_division=0
     )
     per_class = {
         name: {
