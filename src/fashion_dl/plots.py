@@ -76,7 +76,8 @@ def sample_grid(x: np.ndarray, y: np.ndarray, path: Path, per_class: int = 8) ->
     for c, name in enumerate(CLASS_NAMES):
         idx = np.flatnonzero(y == c)[:per_class]
         for j, ax in enumerate(axes[c]):
-            ax.imshow(x[idx[j]], cmap="gray_r", vmin=0, vmax=255)
+            if j < len(idx):
+                ax.imshow(x[idx[j]], cmap="gray_r", vmin=0, vmax=255)
             ax.set_axis_off()
         axes[c, 0].text(-4, 14, name, ha="right", va="center", fontsize=9, color=TEXT)
     fig.suptitle("Fashion-MNIST: eight training images per class", x=0.02, y=0.985, ha="left",
