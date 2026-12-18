@@ -128,3 +128,158 @@ def pixel_histogram(x: np.ndarray, path: Path) -> Path:
     zero = counts[0] / counts.sum()
     ax.set_title(f"Pixel intensities: {zero:.0%} of all training pixels are exactly 0")
     return _save(fig, path)
+
+
+# ---- results ----------------------------------------------------------------
+
+
+def _color(key: str) -> str:
+    return MODEL_COLORS.get(key, NEUTRAL)
+
+
+def cv_comparison(cv: dict, path: Path) -> Path:
+    """Per-fold CV accuracy (dots) and mean (bar tick) for every CV'd model."""
+    keys = sorted(cv, key=lambda k: cv[k]["accuracy"]["mean"])
+    fig, ax = plt.subplots(figsize=(7.5, 0.62 * len(keys) + 1.2))
+    for row, key in enumerate(keys):
+        acc = cv[key]["accuracy"]
+        c = _color(key)
+        ax.scatter(acc["values"], [row] * len(acc["values"]), s=46, color=c,
+                   edgecolor=SURFACE, linewidth=1.5, zorder=3)  # fmt: skip
+        ax.plot([acc["mean"]] * 2, [row - 0.28, row + 0.28], color=TEXT, lw=2, zorder=4)
+        ax.text(acc["mean"], row + 0.36, f"{acc['mean']:.3f} ± {acc['std']:.3f}",
+                ha="center", va="bottom", fontsize=8, color=MUTED)  # fmt: skip
+    labels = [cv[k]["label"] + ("  (ext.)" if cv[k].get("extension") else "") for k in keys]
+    ax.set_yticks(range(len(keys)), labels)
+    ax.set_ylim(-0.6, len(keys) - 0.2)
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel("validation accuracy (dots = folds, black tick = mean)")
+    ax.set_title("Cross-validated accuracy, same stratified folds for every model")
+    return _save(fig, path)
+
+
+def l2_search(search: dict, cv_default: dict | None, path: Path) -> Path:
+    """Mean CV accuracy ± 1 SD for each L2 candidate (log x), with the default L2's band."""
+    cands = sorted(search["candidates"], key=lambda c: c["l2"])
+    l2 = np.array([c["l2"] for c in cands])
+    mean = np.array([c["accuracy"]["mean"] for c in cands])
+    std = np.array([c["accuracy"]["std"] for c in cands])
+    fig, ax = plt.subplots(figsize=(7.5, 3.8))
+    if cv_default is not None:
+        m, s = cv_default["accuracy"]["mean"], cv_default["accuracy"]["std"]
+        ax.axhspan(m - s, m + s, color=GRID, zorder=0)
+        ax.axhline(m, color=NEUTRAL, lw=1, ls="--", zorder=1)
+        ax.text(l2.min(), m + s, f" default L2 = {search['default_l2']:.0e}: {m:.3f} ± {s:.3f}",
+                va="bottom", fontsize=8, color=MUTED)  # fmt: skip
+    ax.errorbar(l2, mean, yerr=std, color=BLUE, lw=2, marker="o", ms=7, capsize=3,
+                markeredgecolor=SURFACE, markeredgewidth=1.5, zorder=3)  # fmt: skip
+    best = int(np.argmax(mean))
+    ax.annotate(f"best {l2[best]:.2e}\n{mean[best]:.3f}", (l2[best], mean[best]),
+                xytext=(10, 10), textcoords="offset points", fontsize=8, color=TEXT)  # fmt: skip
+    ax.set_xscale("log")
+    ax.set_xlabel("L2 strength (log scale)")
+    ax.set_ylabel("mean CV accuracy ± 1 SD")
+    ax.set_title("L2 random search: mean CV accuracy ± 1 SD per candidate")
+    return _save(fig, path)
+
+
+def test_summary(test: dict, seeds: dict, notebook: dict, path: Path) -> Path:
+    """Test accuracy per model (dot), other seeds (small dots) and the notebook's value (ring)."""
+    keys = sorted(test, key=lambda k: test[k]["accuracy"])
+    fig, ax = plt.subplots(figsize=(7.5, 0.62 * len(keys) + 1.3))
+    for row, key in enumerate(keys):
+        acc = test[key]["accuracy"]
+        if key in seeds and len(seeds[key]["values"]) > 1:
+            v = seeds[key]["values"]
+            ax.plot([min(v), max(v)], [row, row], color=GRID, lw=6, solid_capstyle="round")
+            ax.scatter(v, [row] * len(v), s=16, color=MUTED, zorder=3)
+        if key in notebook:
+            ax.scatter([notebook[key]["accuracy"]], [row], s=110, facecolor="none",
+                       edgecolor=TEXT, linewidth=1.5, zorder=4)  # fmt: skip
+        ax.scatter([acc], [row], s=60, color=_color(key), edgecolor=SURFACE, linewidth=1.5,
+                   zorder=5)  # fmt: skip
+        ax.text(acc, row + 0.3, f"{acc:.3f}", ha="center", va="bottom", fontsize=8, color=TEXT)
+    ax.set_yticks(range(len(keys)), [test[k]["label"] for k in keys])
+    ax.set_ylim(-0.6, len(keys) - 0.1)
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel("test accuracy on 10,000 held-out images")
+    ax.set_title("Test accuracy  ·  ring = original notebook  ·  grey = other seeds")
+    return _save(fig, path)
+
+
+def confusion(cm: list[list[int]], title: str, path: Path) -> Path:
+    """Row-normalized confusion matrix (share of each true class), sequential blue."""
+    cm = np.asarray(cm, dtype=float)
+    share = cm / np.maximum(cm.sum(axis=1, keepdims=True), 1)
+    fig, ax = plt.subplots(figsize=(7, 6))
+    im = ax.imshow(share, cmap=SEQUENTIAL, vmin=0, vmax=1)
+    for i in range(10):
+        for j in range(10):
+            if cm[i, j]:
+                ax.text(j, i, f"{share[i, j]:.0%}" if share[i, j] >= 0.005 else "·",
+                        ha="center", va="center", fontsize=7,
+                        color=SURFACE if share[i, j] > 0.5 else TEXT)  # fmt: skip
+    ax.set_xticks(range(10), CLASS_NAMES, rotation=45, ha="right")
+    ax.set_yticks(range(10), CLASS_NAMES)
+    ax.set_xlabel("predicted")
+    ax.set_ylabel("true")
+    ax.grid(False)
+    fig.colorbar(im, ax=ax, shrink=0.8, label="share of true class")
+    ax.set_title(title)
+    return _save(fig, path)
+
+
+def per_class_f1(test: dict, keys: list[str], path: Path) -> Path:
+    """Per-class F1 for up to three models, as a dot plot sorted by the last model."""
+    keys = [k for k in keys if k in test][:3]
+    order = sorted(CLASS_NAMES, key=lambda n: test[keys[-1]]["per_class"][n]["f1"])
+    fig, ax = plt.subplots(figsize=(7.5, 4.6))
+    for k in keys:
+        f1 = [test[k]["per_class"][n]["f1"] for n in order]
+        ax.scatter(f1, range(10), s=52, color=_color(k), edgecolor=SURFACE, linewidth=1.5,
+                   label=test[k]["label"], zorder=3)  # fmt: skip
+    ax.set_yticks(range(10), order)
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel("F1 on the test set")
+    ax.legend(loc="lower right", fontsize=8)
+    hardest = order[0]
+    ax.set_title(f"Per-class F1 on the test set: {hardest} is the hardest class")
+    return _save(fig, path)
+
+
+def learning_curves(long: dict, lab_epochs: int, path: Path) -> Path:
+    """Validation accuracy per epoch for the long-training runs; the lab stopped at 5."""
+    fig, ax = plt.subplots(figsize=(7.5, 4))
+    for key, run in long.items():
+        va = run["history"]["val_accuracy"]
+        epochs = np.arange(1, len(va) + 1)
+        ax.plot(epochs, va, color=_color(key), lw=2)
+        ax.text(epochs[-1] + 0.4, va[-1], f"{run['label']}  {va[-1]:.3f}", va="center",
+                fontsize=8, color=TEXT)  # fmt: skip
+    ax.axvline(lab_epochs, color=NEUTRAL, ls="--", lw=1)
+    ax.text(lab_epochs + 0.3, ax.get_ylim()[0], f"lab stopped at epoch {lab_epochs}",
+            fontsize=8, color=MUTED, va="bottom")  # fmt: skip
+    ax.set_xlabel("epoch")
+    ax.set_ylabel("validation accuracy")
+    ax.set_title("Learning curves on a held-out validation split")
+    ax.margins(x=0.02)
+    fig.subplots_adjust(right=0.72)
+    return _save(fig, path)
+
+
+def misclassified(x: np.ndarray, items: list[dict], path: Path) -> Path:
+    """The model's most confident mistakes."""
+    n = len(items)
+    cols = 8
+    rows = max(1, int(np.ceil(n / cols)))
+    fig, axes = plt.subplots(rows, cols, figsize=(cols * 1.25, rows * 1.6))
+    for ax in np.atleast_1d(axes).flat:
+        ax.set_axis_off()
+    for ax, it in zip(np.atleast_1d(axes).flat, items, strict=False):
+        ax.imshow(x[it["index"]], cmap="gray_r", vmin=0, vmax=255)
+        ax.set_title(f"{it['true']}\n→ {it['predicted']} {it['confidence']:.0%}",
+                     fontsize=7, loc="center", fontweight="normal")  # fmt: skip
+    fig.suptitle("Most confident mistakes of the tuned CNN (true → predicted, confidence)",
+                 x=0.01, ha="left", fontsize=11, fontweight="bold")  # fmt: skip
+    fig.subplots_adjust(left=0.01, right=0.99, top=0.84, hspace=0.45)
+    return _save(fig, path)

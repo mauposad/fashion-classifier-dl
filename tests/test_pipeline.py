@@ -69,6 +69,11 @@ def test_train_stage_end_to_end(project, monkeypatch):
     assert len(r["long_training"]["dense"]["history"]["val_accuracy"]) == 2
     assert r["notebook"]["test"]["cnn_tuned"]["accuracy"] == pytest.approx(0.859)
 
+    figs = root / "reports" / "figures"
+    for name in ("cv_comparison", "l2_search", "test_accuracy", "confusion_cnn_tuned",
+                 "per_class_f1", "misclassified", "learning_curves"):  # fmt: skip
+        assert (figs / f"{name}.png").stat().st_size > 0
+
     # second run is served from the cache and reproduces the same numbers
     cli.main(["train", "-c", str(cfg_path), "--quick"])
     again = json.loads((root / "reports" / "results.json").read_text())

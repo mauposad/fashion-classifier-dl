@@ -30,6 +30,7 @@ from ..experiments import (
 )
 from ..metrics import classification_metrics, summarize
 from ..reference import NOTEBOOK
+from . import figures
 
 log = logging.getLogger("fashion_dl")
 
@@ -134,6 +135,7 @@ def run(cfg: PipelineConfig, quick: bool = False) -> dict:
     }
     cfg.paths.results_json.parent.mkdir(parents=True, exist_ok=True)
     cfg.paths.results_json.write_text(json.dumps(results, indent=2))
+    figures.render(results, split.x_test, cfg.paths.figures_dir)
     _log_summary(results)
     return results
 

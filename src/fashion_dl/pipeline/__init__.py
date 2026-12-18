@@ -2,7 +2,7 @@
 
 ingest  -> data/raw/fashion_mnist.npz
 eda     -> reports/eda.json, reports/figures/eda/*.png
-train   -> reports/results.json (fits cached in models/cache)
+train   -> reports/results.json, reports/figures/*.png (fits cached in models/cache)
 """
 
 from __future__ import annotations
