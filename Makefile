@@ -8,7 +8,7 @@ install-clip:     ## add the optional CLIP stage's dependencies (CPU build of to
 	uv pip install torch --index-url https://download.pytorch.org/whl/cpu
 	uv pip install -e ".[dev,clip]"
 
-pipeline:         ## run every stage (CPU: a few hours; fits are cached and resumable)
+pipeline:         ## run every stage (~20 min on a T4 GPU, over an hour on CPU; fits are cached)
 	uv run --no-sync fashion-dl all
 
 ingest eda train report:
