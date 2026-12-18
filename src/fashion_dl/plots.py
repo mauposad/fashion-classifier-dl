@@ -247,15 +247,28 @@ def per_class_f1(test: dict, keys: list[str], path: Path) -> Path:
     return _save(fig, path)
 
 
+def _dodge(ys: list[float], gap: float) -> list[float]:
+    """Nudge label positions apart so neighbours are at least `gap` apart, keeping their order."""
+    order = np.argsort(ys)
+    out = np.asarray(ys, dtype=float).copy()
+    for prev, cur in zip(order[:-1], order[1:], strict=True):
+        out[cur] = max(out[cur], out[prev] + gap)
+    return out.tolist()
+
+
 def learning_curves(long: dict, lab_epochs: int, path: Path) -> Path:
     """Validation accuracy per epoch for the long-training runs; the lab stopped at 5."""
     fig, ax = plt.subplots(figsize=(7.5, 4))
+    ends = []
     for key, run in long.items():
         va = run["history"]["val_accuracy"]
         epochs = np.arange(1, len(va) + 1)
         ax.plot(epochs, va, color=_color(key), lw=2, ls="--" if key == "cnn_noaug" else "-")
-        ax.text(epochs[-1] + 0.4, va[-1], f"{run['label']}  {va[-1]:.3f}", va="center",
-                fontsize=8, color=TEXT)  # fmt: skip
+        ends.append((va[-1], epochs[-1], f"{run['label']}  {va[-1]:.3f}"))
+    span = np.ptp([v for run in long.values() for v in run["history"]["val_accuracy"]]) or 1.0
+    label_ys = _dodge([y for y, _, _ in ends], 0.045 * span)
+    for label_y, (_, x, text) in zip(label_ys, ends, strict=True):
+        ax.text(x + 0.4, label_y, text, va="center", fontsize=8, color=TEXT)
     ax.axvline(lab_epochs, color=NEUTRAL, ls="--", lw=1)
     ax.text(lab_epochs + 0.3, ax.get_ylim()[0], f"lab stopped at epoch {lab_epochs}",
             fontsize=8, color=MUTED, va="bottom")  # fmt: skip
@@ -297,7 +310,8 @@ def clip_accuracy(clip_results: dict, path: Path) -> Path:
                    edgecolor=SURFACE, linewidth=1.5, zorder=3)  # fmt: skip
         ax.text(acc + 0.01, row, f"{acc:.1%}", va="center", fontsize=8, color=TEXT)
     ax.axvline(0.1, color=NEUTRAL, ls="--", lw=1)
-    ax.text(0.1, len(keys) - 0.45, " chance", fontsize=8, color=MUTED)
+    ax.set_ylim(-0.7, len(keys) - 0.5)
+    ax.text(0.1, -0.65, " chance (10%)", fontsize=8, color=MUTED, va="bottom")
     ax.set_xlim(0, 1)
     ax.set_yticks(range(len(keys)), [vs[k]["label"] for k in keys])
     ax.grid(axis="y", visible=False)

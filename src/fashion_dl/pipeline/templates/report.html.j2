@@ -159,9 +159,12 @@
       {{ 'higher' if d.noaug_minus_aug_cv > 0 else 'lower' }} in CV. Augmentation is a regularizer that pays off over long training;
       five epochs are not enough for it to pay for itself.</li>
   {% endif %}
-  <li><strong>The L2 search found noise.</strong> The five candidates' mean CV accuracies span only
-      {{ d.l2_range | ppu(2) }}, {{ 'less' if d.l2_range < d.l2_mean_fold_sd else 'more' }} than the typical fold-to-fold SD of {{ d.l2_mean_fold_sd | ppu(2) }}.
-      {% if d.seed_sd_cnn is defined %}On the test set the tuned and default CNNs differ by {{ d.tuned_minus_default_test | pp(2) }},
+  <li><strong>The L2 search found noise.</strong> The five candidates' mean CV accuracies span
+      {{ d.l2_range | ppu(2) }}, against a typical fold-to-fold SD of {{ d.l2_mean_fold_sd | ppu(2) }}.
+      {% set l2_row = rep_rows | selectattr('metric', 'equalto', 'L2 chosen by the search') | first %}
+      {% if l2_row %}{% set picks = ([l2_row.notebook] + l2_row.runs.values() | list) | reject('none') | map('sci') | unique | list %}
+      {% if picks | length > 1 %}Every independent run picked a different winner ({{ picks | join(', ') }}).{% endif %}{% endif %}
+            {% if d.seed_sd_cnn is defined %} On the test set the tuned and default CNNs differ by {{ d.tuned_minus_default_test | pp(2) }},
       while retraining either with a new seed has a seed-to-seed SD of up to {{ d.seed_sd_cnn | ppu(2) }}.{% endif %}</li>
   <li><strong>The errors are the upper-body garments.</strong> {{ d.hardest[0] }} is the hardest class (F1 {{ d.hardest[1].f1 | f3 }}), and the
       top confusions are {% for c in d.top_confusions[:3] %}{{ c.true }} → {{ c.predicted }} ({{ c.count }}){{ ', ' if not loop.last else '' }}{% endfor %}.
@@ -334,9 +337,9 @@
 {% if rep_rows %}
 <h2>Does it hold on other hardware?</h2>
 <p>
-  The whole study was rerun independently on {{ reps | length }} other setup{{ 's' if reps | length > 1 else '' }}
-  (via <code>notebooks/train_on_colab.ipynb</code>). GPU kernels are not bit-for-bit deterministic and library versions
-  differ, so individual numbers move by a few points, most for the unstable Model A. The findings above are the ones
+  The whole study was also run end to end on {{ reps | length }} other setup{{ 's' if reps | length > 1 else '' }}, with the
+  same code, seed and folds. GPU kernels are not bit-for-bit deterministic and library versions differ, so individual
+  numbers move by a few points, most for the unstable Model A. The findings above are the ones
   that hold in every run.
 </p>
 <div class="card table-wrap">
@@ -358,9 +361,9 @@
 {% endif %}
 
 <div class="callout">
-  <strong>Caveats.</strong> All models are trained on CPU with TensorFlow's global seed fixed, so reruns on the same
-  machine match, but other hardware or library versions can shift accuracies by a few tenths of a point (compare the
-  seed spread). The lab's 5-epoch budget is kept for every comparison except the learning curves, so "better" here means
+  <strong>Caveats.</strong> These numbers come from one run on {{ r.meta.hardware }} with TensorFlow's global seed fixed.
+  GPU kernels are not bit-for-bit deterministic, and other hardware or library versions shift individual accuracies by
+  up to a few points (compare the seed spread{{ ' and the hardware table' if rep_rows else '' }}). The lab's 5-epoch budget is kept for every comparison except the learning curves, so "better" here means
   "better at 5 epochs". The test set was used once per model; no choice in this study was made by looking at it.
 </div>
 
@@ -376,8 +379,11 @@
 <pre><code>git clone https://github.com/mauposad/fashion-classifier-dl.git
 cd fashion-classifier-dl
 make install
-make pipeline     # ingest → eda → train → report; a few hours on CPU, fits are cached
+make pipeline     # ingest → eda → train → report; fits are cached, so reruns resume
 make install-clip && make clip   # optional CLIP stage</code></pre>
+<p>A full run takes about 20 minutes on a free Colab T4 GPU and well over an hour on a laptop CPU:
+  open <a href="https://colab.research.google.com/github/mauposad/fashion-classifier-dl/blob/main/notebooks/train_on_colab.ipynb">notebooks/train_on_colab.ipynb</a>
+  in Colab and Run all.</p>
 
 <footer>
   Generated {{ generated }} by <code>fashion-dl report</code> v{{ version }}.
@@ -490,10 +496,15 @@ make install-clip && make clip   # optional CLIP stage</code></pre>
         line: { color: colorOf(k), width: 2, dash: k === "cnn_noaug" ? "dash" : "solid" },
         hovertemplate: `<b>${run.label}</b><br>epoch %{x}: %{y:.4f}<extra></extra>` };
     });
-    const annotations = Object.entries(R.long_training).map(([k, run]) => {
+    const ends = Object.values(R.long_training).map(run => {
       const va = run.history.val_accuracy;
-      return { x: va.length, y: va[va.length - 1], xanchor: "left", text: " " + run.label, showarrow: false, font: { size: 11, color: css("--text-primary") } };
-    });
+      return { x: va.length, y: va[va.length - 1], label: run.label };
+    }).sort((a, b) => a.y - b.y);
+    const allVa = Object.values(R.long_training).flatMap(run => run.history.val_accuracy);
+    const gap = 0.05 * (Math.max(...allVa) - Math.min(...allVa));  // keep end labels from overlapping
+    ends.forEach((e, i) => { e.ly = i === 0 ? e.y : Math.max(e.y, ends[i - 1].ly + gap); });
+    const annotations = ends.map(e => ({ x: e.x, y: e.ly, xanchor: "left", text: " " + e.label, showarrow: false,
+      font: { size: 11, color: css("--text-primary") } }));
     Plotly.react($("chart-long"), traces, baseLayout({
       margin: { l: 8, r: 190, t: 8, b: 8 },
       xaxis: { ...baseLayout().xaxis, title: axTitle("epoch") },
