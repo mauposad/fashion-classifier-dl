@@ -21,3 +21,9 @@ def test_quick_variant_is_small():
 def test_paths_are_absolute(tmp_path):
     cfg = load_config(DEFAULT_CONFIG, root=tmp_path)
     assert cfg.paths.results_json == tmp_path / "reports" / "results.json"
+
+
+def test_with_cache_dir(tmp_path):
+    cfg = load_config(DEFAULT_CONFIG).with_cache_dir(tmp_path / "drive")
+    assert cfg.paths.cache_dir == tmp_path / "drive"
+    assert cfg.for_run(quick=True).paths.cache_dir == tmp_path / "drive"

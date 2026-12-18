@@ -228,4 +228,5 @@ models/
 *.keras
 *.h5
 *.ipynb
+!notebooks/train_on_colab.ipynb
 .ipynb_checkpoints/

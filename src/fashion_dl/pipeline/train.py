@@ -218,8 +218,17 @@ def _meta(cfg: PipelineConfig, quick: bool, split: data.Split, seconds: float) -
         "keras": keras.__version__,
         "scikit_learn": sklearn.__version__,
         "python": platform.python_version(),
-        "hardware": f"CPU only ({platform.machine()})",
+        "hardware": _hardware(),
     }
+
+
+def _hardware() -> str:
+    """'GPU (<name>)' when TensorFlow sees a GPU, else 'CPU only (<arch>)'."""
+    gpus = tf.config.list_physical_devices("GPU")
+    if not gpus:
+        return f"CPU only ({platform.machine()})"
+    name = tf.config.experimental.get_device_details(gpus[0]).get("device_name", "unknown")
+    return f"GPU ({name})"
 
 
 def _log_summary(r: dict) -> None:

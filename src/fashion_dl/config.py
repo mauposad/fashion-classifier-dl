@@ -59,6 +59,10 @@ class PipelineConfig:
     study: StudyConfig
     quick_study: StudyConfig
 
+    def with_cache_dir(self, cache_dir: Path | str) -> PipelineConfig:
+        """Redirect the fit cache, e.g. to persistent storage on a hosted notebook."""
+        return replace(self, paths=replace(self.paths, cache_dir=Path(cache_dir)))
+
     def for_run(self, quick: bool) -> PipelineConfig:
         """The config to execute: the full study, or its --quick smoke-test variant."""
         return replace(self, study=self.quick_study) if quick else self

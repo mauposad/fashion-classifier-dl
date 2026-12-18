@@ -3,6 +3,7 @@
 fashion-dl                 # run every stage
 fashion-dl ingest train    # run selected stages
 fashion-dl all --quick     # 1-epoch smoke run on a small subsample
+fashion-dl train --cache-dir /content/drive/MyDrive/fashion-dl/cache   # resumable on Colab
 fashion-dl clip            # optional CLIP zero-shot baseline (needs the [clip] extra)
 """
 
@@ -34,6 +35,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument(
         "--quick", action="store_true", help="smoke run: small subsample, 1 epoch per fit"
     )
+    p.add_argument(
+        "--cache-dir",
+        type=Path,
+        help="where finished fits are cached (e.g. a mounted Google Drive folder on Colab)",
+    )
     args = p.parse_args(argv)
     unknown = set(args.stages) - {"all", *STAGES, *EXTRA_STAGES}
     if unknown:
@@ -46,7 +52,10 @@ def main(argv: list[str] | None = None) -> None:
         stages = [*STAGES, *extra]
     else:
         stages = args.stages
-    run(load_config(args.config), stages, quick=args.quick)
+    cfg = load_config(args.config)
+    if args.cache_dir:
+        cfg = cfg.with_cache_dir(args.cache_dir)
+    run(cfg, stages, quick=args.quick)
 
 
 if __name__ == "__main__":
