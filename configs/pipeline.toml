@@ -1,0 +1,49 @@
+# Pipeline configuration for the Fashion-MNIST dense-vs-CNN study.
+#
+# The [train], [cv] and [l2_search] sections reproduce the original lab exactly
+# (5 epochs, batch 128, 3-fold stratified CV, 5 log-uniform L2 candidates, seed 2027).
+# The [extended] section configures the follow-up experiments that explain the results.
+
+seed = 2027
+
+[paths]
+raw_npz     = "data/raw/fashion_mnist.npz"
+cache_dir   = "models/cache"
+reports_dir = "reports"
+site_dir    = "docs"
+
+# ---- notebook replication -------------------------------------------------
+
+[train]
+epochs     = 5
+batch_size = 128
+
+[cv]
+n_splits = 3
+models   = ["dense", "cnn"]          # Model A and Model B (default L2)
+
+[l2_search]
+n_candidates = 5
+log10_low    = -5.0
+log10_high   = -1.0
+default_l2   = 5e-4
+
+# ---- extended experiments -------------------------------------------------
+
+[extended]
+cv_models     = ["mlp", "cnn_noaug"] # extra models scored on the same CV folds
+test_models   = ["mlp"]              # extra models trained on all 60k and scored on test
+seed_repeats  = 3                    # retrain final CNNs with this many seeds
+long_epochs   = 30                   # learning curves on a 50k/10k split
+long_models   = ["dense", "mlp", "cnn_tuned"]
+long_val_size = 10000
+
+# ---- --quick smoke run (CI): tiny subsample, 1 epoch ------------------------
+
+[quick]
+n_train      = 3000
+n_test       = 1000
+epochs       = 1
+long_epochs  = 2
+seed_repeats = 2
+long_val_size = 500
